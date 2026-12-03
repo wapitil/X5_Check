@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<title>现场部署向导</title>
+<style>
+  :root {
+    --bg: #0e1013;
+    --surface: #16191e;
+    --surface-hi: #1c2026;
+    --line: #2b3038;
+    --line-soft: #23272e;
+    --text: #e7eaee;
+    --muted: #9aa2ad;
+    --faint: #626a75;
+    --live: #3fd6a4;
+    --rec: #ff5b54;
+    --warn: #e2b149;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    font-size: 13px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  button, input, select { font: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--live); outline-offset: 2px;
+  }
+
+  /* 顶栏：品牌 / 两页导航 / 状态 */
+  .topbar { border-bottom: 1px solid var(--line-soft); background: var(--surface); }
+  .topbar-in {
+    max-width: 1160px; margin: 0 auto; min-height: 52px; padding: 0 20px;
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  }
+  .brand-block { display: flex; align-items: center; gap: 10px; }
+  .brand { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .01em; }
+  .mode {
+    font-size: 10.5px; padding: 2px 8px; border-radius: 2px;
+    border: 1px solid rgba(63,214,164,.35); color: var(--live); white-space: nowrap;
+  }
+  .mode.setup { border-color: rgba(226,177,73,.4); color: var(--warn); }
+  .tabs { display: flex; gap: 2px; margin-left: 12px; }
+  .tabs .tab {
+    padding: 7px 14px; border: 1px solid transparent; border-radius: 2px;
+    background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer;
+  }
+  .tabs .tab:hover { color: var(--text); }
+  .tabs .tab.on {
+    color: var(--text); background: var(--surface-hi); border-color: var(--line);
+  }
+  .hint-top { margin-left: auto; font-size: 11px; color: var(--faint); }
+
+  main { max-width: 1160px; margin: 0 auto; padding: 20px 20px 48px; }
+  #p1 { max-width: 780px; }
+  .page { display: grid; gap: 18px; }
+  .page.hide { display: none; }
+  /* 选择屏 */
+  .home { display: flex; min-height: calc(100vh - 40px); align-items: center; justify-content: center; gap: 22px; }
+  .home-btn {
+    width: min(420px, 100%); padding: 42px 24px; border: 1px solid var(--line);
+    border-radius: 3px; background: var(--surface); color: var(--text);
+    font-size: 22px; font-weight: 600; letter-spacing: .12em; cursor: pointer;
+  }
+  .home-btn:hover { border-color: var(--live); background: var(--surface-hi); color: var(--live); }
+  .page-head { display: flex; align-items: flex-start; gap: 16px; }
+  .page-head h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+  .page-head .sub { margin: 0; font-size: 11.5px; color: var(--muted); max-width: 68ch; }
+  .page-state {
+    margin-left: auto; flex: none; font-family: var(--mono); font-size: 11px; color: var(--muted);
+    padding-top: 3px;
+  }
+
+  /* 通用布局 */
+  .block { border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 12px; }
+  .block-head { display: flex; align-items: baseline; gap: 10px; }
+  .block-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+  .block-head span { font-size: 11px; color: var(--faint); }
+  .sub { margin: 0; font-size: 11.5px; line-height: 1.7; color: var(--muted); }
+  .sub b { color: var(--text); font-weight: 500; }
+  .action-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  button {
+    padding: 8px 13px; border: 1px solid var(--line); border-radius: 2px;
+    background: var(--surface-hi); color: var(--text); font-size: 12px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: #444b56; background: #232831; }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  button.ok { border-color: rgba(63,214,164,.42); color: var(--live); }
+  button.bad { border-color: rgba(255,91,84,.42); color: var(--rec); }
+  button.record {
+    border-color: rgba(63,214,164,.5); color: var(--live); background: rgba(63,214,164,.07);
+    font-weight: 600;
+  }
+  button.record.on {
+    border-color: rgba(255,91,84,.6); color: var(--rec); background: rgba(255,91,84,.09);
+  }
+  input[type=text], input[type=password], input[type=number], select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 2px;
+    background: var(--bg); color: var(--text); font-size: 12px; font-family: var(--mono);
+  }
+  input::placeholder { color: var(--faint); }
+  input[type=range] { width: 100%; accent-color: var(--live); }
+  .kv { display: grid; grid-template-columns: 82px 1fr; gap: 8px 10px; align-items: center; }
+  .kv label { font-size: 11.5px; color: var(--muted); }
+
+  /* 自检清单：状态、名称、提示、动作四列对齐 */
+  .progress-line { height: 2px; background: var(--line-soft); }
+  .progress-line i { display: block; height: 100%; width: 0; background: var(--live); transition: width .25s; }
+  .checks { display: grid; }
+  .check {
+    display: grid; grid-template-columns: 20px minmax(96px, 168px) 1fr auto;
+    gap: 12px; align-items: center; padding: 10px 2px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .check:last-child { border-bottom: 0; }
+  .mark {
+    width: 18px; height: 18px; border: 1px solid var(--line); border-radius: 50%;
+    display: grid; place-items: center; font-size: 11px; color: var(--faint);
+  }
+  .check.pass .mark { border-color: var(--live); color: var(--live); }
+  .check.fail .mark { border-color: var(--rec); color: var(--rec); }
+  .check.active .mark { border-color: var(--warn); color: var(--warn); animation: pulse 1.2s infinite; }
+  .check .label { font-size: 12.5px; }
+  .check .prompt { font-size: 11px; color: var(--muted); }
+  .check .acts { display: flex; gap: 6px; justify-self: end; }
+  .check .acts button { padding: 4px 9px; font-size: 11px; }
+  .check .res { font-family: var(--mono); font-size: 11px; color: var(--muted); justify-self: end; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* 网络状态条 */
+  .netstat {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    border: 1px solid var(--line-soft); background: var(--surface);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.on { background: var(--live); box-shadow: 0 0 0 3px rgba(63,214,164,.12); }
+  .netstat .txt { font-size: 12px; }
+  .netstat .ip { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+  /* 相机预览 */
+  .monitor { border: 1px solid var(--line); background: var(--surface); }
+  .monitor-top {
+    display: flex; align-items: center; gap: 12px; padding: 9px 12px;
+    border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 11px;
+  }
+  .live-mark { display: flex; align-items: center; gap: 7px; color: var(--muted); }
+  .live-mark i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .live-mark.live i { background: var(--live); box-shadow: 0 0 0 3px rgba(63,214,164,.12); }
+  .live-mark.live { color: var(--live); }
+  .live-mark.rec i { background: var(--rec); animation: blink 1s steps(2, end) infinite; }
+  .live-mark.rec { color: var(--rec); }
+  .monitor-meta { margin-left: auto; color: var(--muted); }
+  @keyframes blink { 50% { opacity: .25; } }
+  .stage {
+    position: relative; width: 100%; aspect-ratio: 16/9; min-height: 260px; max-height: 64vh;
+    background: #000; overflow: hidden;
+  }
+  .stage img { width: 100%; height: 100%; object-fit: contain; display: none; }
+  .stage img.show { display: block; }
+  .stage .ph {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #59616c; font-family: var(--mono); font-size: 11.5px;
+  }
+  .control-rail {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    padding: 11px 12px; border-top: 1px solid var(--line-soft); background: var(--surface-hi);
+  }
+  .control-rail select { flex: 1 1 220px; width: auto; }
+  .rail-state { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: auto; }
+
+  /* 最近一段：转码状态 + 命名入口 */
+  .clip-strip {
+    display: flex; gap: 12px; align-items: center; padding: 11px 13px;
+    border: 1px solid var(--line-soft); border-left: 2px solid var(--live); background: var(--surface);
+  }
+  .clip-status { margin: 0; flex: 1; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .clip-strip button { flex: none; padding: 5px 10px; font-size: 11px; }
+
+  /* 停止录制后的命名弹窗 */
+  .modal {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+    padding: 20px; background: rgba(0, 0, 0, .62);
+  }
+  .modal-card {
+    width: min(440px, 100%); padding: 20px; display: grid; gap: 12px;
+    background: var(--surface-hi); border: 1px solid var(--line);
+  }
+  .modal-card h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .modal-card .action-row { justify-content: flex-end; }
+
+  /* 曝光：平时折起，展开才占地方 */
+  .drawer { border-top: 1px solid var(--line); }
+  .drawer summary {
+    display: flex; align-items: center; gap: 9px; padding: 13px 2px;
+    cursor: pointer; font-size: 12.5px; color: var(--muted); list-style: none;
+  }
+  .drawer summary::-webkit-details-marker { display: none; }
+  .drawer summary::before { content: "+"; color: var(--faint); font-family: var(--mono); }
+  .drawer[open] summary::before { content: "−"; }
+  .drawer summary .state {
+    margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--faint);
+  }
+  .drawer-body { display: grid; gap: 12px; padding: 0 2px 14px; }
+  .drawer-body .kv { grid-template-columns: 96px 1fr; }
+
+  /* 文件台账 */
+  .ledger { display: grid; gap: 9px; border-top: 1px solid var(--line); padding-top: 15px; }
+  .ledger-head { display: flex; align-items: center; gap: 10px; }
+  .ledger-head h3 { margin: 0; font-size: 12.5px; font-weight: 600; }
+  .ledger-head button { margin-left: auto; padding: 4px 9px; font-size: 11px; }
+  .files { display: grid; gap: 4px; max-height: 190px; overflow: auto; }
+  .file {
+    display: flex; align-items: center; gap: 12px; padding: 7px 10px;
+    border: 1px solid var(--line-soft); background: var(--surface);
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .file .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .sz { color: var(--faint); flex: none; margin-left: auto; }
+  .file button { padding: 3px 8px; font-size: 10.5px; flex: none; }
+
+  /* 反馈：贴在角落，点一下或几秒后消失 */
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; z-index: 10;
+    max-width: min(420px, calc(100vw - 36px)); padding: 11px 13px;
+    border: 1px solid rgba(63,214,164,.42); background: var(--surface-hi);
+    color: var(--live); font-size: 12px; cursor: pointer;
+  }
+  .toast.hide { display: none; }
+  .toast a { color: inherit; }
+  .hide { display: none !important; }
+  .danger-zone { border-top: 1px dashed var(--line); padding-top: 14px; display: grid; gap: 8px; justify-items: start; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  @media (max-width: 760px) {
+    .hint-top { display: none; }
+    .tabs { margin-left: 0; }
+    .control-rail select { flex-basis: 100%; }
+    .rail-state { margin-left: 0; }
+    .page-head { flex-wrap: wrap; }
+    .page-state { margin-left: 0; }
+  }
+  @media (max-width: 560px) {
+    main { padding: 16px 12px 36px; }
+    .topbar-in { padding: 0 12px; gap: 10px; }
+    .stage { min-height: 200px; }
+    .check { grid-template-columns: 20px 1fr; gap: 6px 10px; }
+    .check .prompt, .check .res, .check .acts { grid-column: 2; justify-self: start; }
+    .drawer-body .kv { grid-template-columns: 72px 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .live-mark.rec i, .check.active .mark { animation: none; }
+    .progress-line i { transition: none; }
+  }
+</style>
+</head>
+<body>
+<h2 class="sr-only">现场门户：硬件自检、相机两页</h2>
+<div class="topbar hide" id="topbar">
+  <div class="topbar-in">
+    <div class="brand-block">
+      <h1 class="brand" id="brand">现场门户</h1>
+      <span class="mode" id="mode-badge">首次配置</span>
+    </div>
+    <nav class="tabs" aria-label="页面">
+      <button type="button" class="tab" onclick="goto(0)">返回选择</button>
+    </nav>
+    <span class="hint-top" id="top-ip">读取 IP…</span>
+  </div>
+</div>
+
+<main>
+  <div class="toast hide" id="toast" role="status" onclick="hideToast()"></div>
+
+  <!-- 选择屏：打开网页先只有两个选项 -->
+  <section class="page home" id="p0">
+    <button class="home-btn" onclick="goto(1)">硬件自检</button>
+    <button class="home-btn" onclick="goto(2)">相机</button>
+  </section>
+
+  <!-- 第一页：硬件自检 + 网络 -->
+  <section class="page hide" id="p1">
+    <div class="page-head">
+      <h2>硬件自检</h2>
+      <span class="page-state" id="check-state">未开始</span>
+    </div>
+
+    <div class="block">
+      <div class="progress-line"><i id="check-bar"></i></div>
+      <div class="checks" id="checks"></div>
+      <div class="action-row">
+        <button id="btn-check" onclick="startCheck()">开始自检</button>
+        <button class="ok" id="btn-check-finish" onclick="finishCheck()" disabled>保存自检结果</button>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h3>网络</h3><span>固定 IP</span></div>
+      <div class="netstat">
+        <i class="dot" id="net-dot"></i>
+        <span class="txt" id="net-txt">正在读取网络状态…</span>
+        <span class="ip" id="net-ip"></span>
+      </div>
+      <div class="kv">
+        <label for="net-ip-in">固定 IP</label>
+        <input type="text" id="net-ip-in" placeholder="192.168.10.50" autocomplete="off">
+        <label for="net-gw-in">网关（选填）</label>
+        <input type="text" id="net-gw-in" placeholder="留空则沿用当前网关" autocomplete="off">
+      </div>
+      <div class="action-row">
+        <button id="btn-net" onclick="applyStatic()">锁定为固定 IP</button>
+        <button onclick="applyDhcp()" id="btn-dhcp">改回 DHCP</button>
+      </div>
+    </div>
+
+    <div class="danger-zone">
+      <button class="bad" onclick="resetAll()">恢复首次配置向导</button>
+    </div>
+  </section>
+
+  <!-- 第二页：相机（预览 + 录制 + 曝光） -->
+  <section class="page hide" id="p2">
+    <div class="page-head">
+      <h2>相机</h2>
+      <span class="page-state" id="cam-state">—</span>
+    </div>
+
+    <div class="monitor">
+      <div class="monitor-top">
+        <span class="live-mark" id="feed-mark"><i></i><span id="feed-mark-text">连接中</span></span>
+        <span class="monitor-meta" id="cam-detail"></span>
+      </div>
+      <div class="stage">
+        <div class="ph" id="cam-ph">正在打开画面…</div>
+        <img id="cam-img" alt="摄像头实时画面">
+      </div>
+      <div class="control-rail">
+        <select id="cam-dev" aria-label="摄像头设备"><option value="">— 选择摄像头 —</option></select>
+        <button class="record" id="btn-rec" onclick="toggleRec()">开始录制</button>
+        <button class="ok" id="btn-cam-finish" onclick="finishCam()" disabled>画面正常，保存</button>
+        <span class="rail-state" id="rec-state">—</span>
+      </div>
+    </div>
+
+    <div class="clip-strip">
+      <p class="clip-status" id="rec-trans"></p>
+    </div>
+
+    <details class="drawer" id="exposure-box">
+      <summary>曝光设置 <span class="state" id="ctrl-state">未记住参数</span></summary>
+      <div class="drawer-body">
+        <div id="ctrls"></div>
+        <div class="action-row">
+          <button id="btn-apply-ctrls" onclick="applyCtrls(false)">应用固定曝光</button>
+          <button onclick="applyCtrls(true)">恢复自动曝光</button>
+          <button class="ok" onclick="saveCtrls()">记住当前值</button>
+        </div>
+        <p class="sub" id="ctrl-saved"></p>
+      </div>
+    </details>
+
+    <div class="ledger">
+      <div class="ledger-head"><h3>录像文件</h3><button onclick="loadRecFiles()">刷新</button></div>
+      <div class="files" id="rec-files"></div>
+    </div>
+  </section>
+
+</main>
+
+<div class="modal hide" id="name-modal" role="dialog" aria-modal="true" aria-labelledby="name-modal-title">
+  <div class="modal-card">
+    <h3 id="name-modal-title">给这段录像命名</h3>
+    <p class="sub" id="name-modal-file"></p>
+    <input type="text" id="rec-name" placeholder="如：正常布面A" autocomplete="off"
+           aria-label="录像名称" onkeydown="if(event.key==='Enter') confirmName()">
+    <div class="action-row">
+      <button id="btn-name-cancel" onclick="closeNameModal()">稍后</button>
+      <button class="primary" id="btn-rename" onclick="confirmName()">保存名称</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const PORT = {{ port }};
+const HOSTNAME = {{ hostname|tojson }};
+const $ = id => document.getElementById(id);
+let current = 0;
+let camRunning = false;
+let recordingNow = false;
+let checkTimer = null;
+let camTimer = null;
+let netTimer = null;
+let configured = false;
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $("toast");
+  t.innerHTML = msg;
+  t.classList.remove("hide");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 4000);
+}
+function hideToast() {
+  $("toast").classList.add("hide");
+  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+}
+
+function setFeedMark() {
+  const mark = $("feed-mark");
+  mark.classList.toggle("rec", recordingNow);
+  mark.classList.toggle("live", !recordingNow && camRunning);
+  $("feed-mark-text").textContent = recordingNow ? "录制中" : (camRunning ? "实时画面" : "连接中");
+}
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  return r.json();
+}
+async function postJson(url, data) {
+  return api(url, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(data || {})
+  });
+}
+
+function goto(i) {
+  current = i;
+  $("p0").classList.toggle("hide", i !== 0);
+  $("p1").classList.toggle("hide", i !== 1);
+  $("p2").classList.toggle("hide", i !== 2);
+  $("topbar").classList.toggle("hide", i === 0);
+  if (i === 1) loadNet();
+  if (i === 2) {
+    loadDevices();
+    loadRecFiles(); pollRecStatus(); loadCtrls();
+  }
+}
+
+function applyMode(p, initial) {
+  configured = !!p.configured;
+  $("brand").textContent = configured ? "现场监控门户" : "现场部署向导";
+  const badge = $("mode-badge");
+  badge.textContent = configured ? "已配置 · 日常模式" : "首次配置";
+  badge.classList.toggle("setup", !configured);
+  $("btn-cam-finish").classList.toggle("hide", configured);
+  if (initial) goto(0);
+}
+
+async function loadProgress(initial) {
+  const p = await api("/api/progress");
+  applyMode(p, initial);
+  renderChecks(p.selfcheck);
+  return p;
+}
+
+async function resetAll() {
+  if (!confirm("清空主板上的配置记录，下次打开重新走自检和相机确认？")) return;
+  await postJson("/api/progress/reset", {});
+  camRunning = false;
+  recordingNow = false;
+  setFeedMark();
+  $("cam-img").classList.remove("show");
+  $("cam-ph").style.display = "flex";
+  $("cam-ph").textContent = "尚无画面";
+  setFeedMark();
+  toast("已恢复首次配置向导。");
+  await loadProgress(true);
+}
+
+// ---------- 网络：状态 + 固定 IP ----------
+async function loadNet() {
+  let s;
+  try { s = await api("/api/net/status"); }
+  catch (e) {
+    $("net-txt").textContent = "读不到网络状态";
+    $("top-ip").textContent = "IP 未知";
+    return;
+  }
+  $("net-dot").className = "dot" + (s.connected ? " on" : "");
+  $("net-txt").textContent = s.connected
+    ? ("已连接 " + s.conn + (s.method === "manual" ? " · 固定 IP" : " · DHCP"))
+    : "未连接任何网络（先在板子上跑 setup_wifi.sh 连上 WiFi）";
+  $("net-ip").textContent = s.ip ? (s.ip + (s.gateway ? " → " + s.gateway : "")) : "";
+  $("top-ip").textContent = s.ip ? ("当前 IP " + s.ip) : "未连接网络";
+  if (!$("net-ip-in").value) $("net-ip-in").value = s.ip || "";
+  if (!$("net-gw-in").value) $("net-gw-in").value = s.gateway || "";
+}
+
+async function pollNetResult() {
+  // 断线期间继续轮询切换结果。
+  if (netTimer) clearInterval(netTimer);
+  let tries = 0;
+  netTimer = setInterval(async () => {
+    tries++;
+    if (tries > 40) { clearInterval(netTimer); netTimer = null; return; }
+    let r;
+    try { r = await api("/api/net/apply/result"); }
+    catch (e) { return; }
+    if (r.busy) return;
+    clearInterval(netTimer); netTimer = null;
+    if (r.result && r.result.ok) {
+      const addr = r.result.url || (HOSTNAME ? `http://${HOSTNAME}:${PORT}` : "");
+      toast(r.result.msg + (addr ? ` — <a href="${addr}">点此用新地址访问</a>` : ""));
+    } else {
+      toast((r.result && r.result.error) || "切换失败");
+    }
+    await loadNet();
+    await loadProgress();
+  }, 1000);
+}
+
+async function applyStatic() {
+  const ip = $("net-ip-in").value.trim();
+  if (!ip) { toast("先填要固定的 IP"); return; }
+  $("btn-net").disabled = true;
+  const r = await postJson("/api/net/static", {
+    ip: ip,
+    gateway: $("net-gw-in").value.trim() || null
+  });
+  $("btn-net").disabled = false;
+  if (!r.ok) { toast("没有提交成功：" + (r.error || "")); await loadNet(); return; }
+  toast("配置已提交，3 秒后切换。页面会断开几秒，稍后自动显示结果。");
+  pollNetResult();
+}
+
+async function applyDhcp() {
+  $("btn-dhcp").disabled = true;
+  const r = await postJson("/api/net/dhcp", {});
+  $("btn-dhcp").disabled = false;
+  if (!r.ok) { toast(r.error || "提交失败"); return; }
+  toast("配置已提交，3 秒后切换。");
+  pollNetResult();
+}
+
+// ---------- 自检 ----------
+function renderChecks(snap) {
+  const box = $("checks");
+  box.innerHTML = "";
+  (snap.steps || []).forEach(s => {
+    const row = document.createElement("div");
+    row.className = "check " + (s.status === "pass" ? "pass" : s.status === "fail" ? "fail"
+      : (s.status === "confirm" || s.status === "waiting" || s.status === "action") ? "active" : "");
+    const mark = document.createElement("span");
+    mark.className = "mark";
+    mark.textContent = s.status === "pass" ? "✓" : s.status === "fail" ? "×"
+      : s.status === "confirm" || s.status === "waiting" ? "·" : "";
+    const label = document.createElement("span");
+    label.className = "label"; label.textContent = s.name;
+    row.append(mark, label);
+
+    if (s.status === "confirm") {
+      const prompt = document.createElement("span");
+      prompt.className = "prompt"; prompt.textContent = s.prompt;
+      row.appendChild(prompt);
+      const acts = document.createElement("span");
+      acts.className = "acts";
+      const yes = document.createElement("button");
+      yes.className = "ok"; yes.textContent = "正常";
+      yes.onclick = () => confirmCheck(s.id, true);
+      const no = document.createElement("button");
+      no.className = "bad"; no.textContent = "不正常";
+      no.onclick = () => confirmCheck(s.id, false);
+      acts.append(yes, no); row.appendChild(acts);
+    } else if (s.status === "waiting") {
+      const prompt = document.createElement("span");
+      prompt.className = "prompt"; prompt.textContent = s.prompt + "（等待信号）";
+      row.appendChild(prompt);
+    } else if (s.status === "pending" || s.status === "action") {
+      const res = document.createElement("span");
+      res.className = "res"; res.textContent = s.status === "action" ? "驱动中…" : "待检";
+      row.appendChild(res);
+    } else {
+      const res = document.createElement("span");
+      res.className = "res"; res.textContent = s.detail;
+      row.appendChild(res);
+    }
+    box.appendChild(row);
+  });
+  $("check-bar").style.width = snap.total ? (snap.passed / snap.total * 100) + "%" : "0";
+  $("check-state").textContent = snap.running ? "进行中 " + snap.passed + "/" + snap.total
+    : snap.done ? (snap.ok ? "全部通过" : "有未通过项") : "未开始";
+  $("btn-check").disabled = snap.running;
+  $("btn-check-finish").disabled = !(snap.done && snap.ok);
+}
+
+async function pollCheck() {
+  const snap = await api("/api/selfcheck/status");
+  renderChecks(snap);
+  if (!snap.running && checkTimer) { clearInterval(checkTimer); checkTimer = null; }
+}
+async function startCheck() {
+  const r = await postJson("/api/selfcheck/start", {});
+  if (!r.ok) { toast(r.error || r.msg || "无法开始"); return; }
+  if (checkTimer) clearInterval(checkTimer);
+  checkTimer = setInterval(pollCheck, 300);
+}
+async function confirmCheck(id, ok) {
+  await postJson("/api/selfcheck/confirm", {id, ok});
+  await pollCheck();
+}
+async function finishCheck() {
+  const r = await postJson("/api/selfcheck/finish", {});
+  if (!r.ok) { toast(r.error || "自检还没全部通过"); return; }
+  await loadProgress();
+}
+
+// ---------- 相机 ----------
+async function loadDevices() {
+  const r = await api("/api/camera/devices");
+  if (!r.ok) { $("cam-ph").textContent = "读不到摄像头设备"; return; }
+  const sel = $("cam-dev");
+  sel.innerHTML = '<option value="">— 选择摄像头 —</option>';
+  r.devices.forEach(d => sel.appendChild(new Option(d.label, d.path)));
+  // 每次进页面以当前检测结果为准，不沿用旧路径。
+  if (r.devices.length) sel.value = r.devices[0].path;
+  if (sel.value) await startCam(sel.value);   // 进页面自动开，不再有"开预览"按钮
+  else $("cam-ph").textContent = "没找到摄像头设备";
+}
+
+async function startCam(dev) {
+  dev = dev || $("cam-dev").value;
+  if (!dev) { $("cam-ph").textContent = "先选一个摄像头"; return; }
+  const r = await postJson("/api/camera/start", {path: dev});
+  if (!r.ok) {
+    camRunning = false; setFeedMark();
+    $("cam-ph").style.display = "flex";
+    $("cam-ph").textContent = "画面打开失败：" + (r.error || "");
+    return;
+  }
+  camRunning = true;
+  setFeedMark();
+  $("cam-img").src = "/video_feed?t=" + Date.now();
+  $("cam-img").classList.add("show");
+  $("cam-ph").style.display = "none";
+  $("btn-cam-finish").disabled = false;
+  $("cam-state").textContent = "实时画面";
+  if (camTimer) clearInterval(camTimer);
+  camTimer = setInterval(async () => {
+    let s;
+    try { s = await api("/api/camera/status"); } catch (e) { return; }
+    $("cam-detail").textContent = s.running
+      ? (s.width + "×" + s.height + " @ " + s.fps + "fps · 实时 " + (s.received_fps || 0) + "fps")
+      : "";
+  }, 2000);
+}
+async function finishCam() {
+  const r = await postJson("/api/camera/finish", {});
+  if (!r.ok) { toast(r.error || "还不能保存"); return; }
+  const p = await loadProgress();
+  toast(p.configured
+    ? "自检和相机都确认了。以后打开这个网页默认进相机页。"
+    : "画面已确认。自检也做完后，以后打开默认进相机页。");
+}
+
+// ---------- 录制 ----------
+let recTimer = null;
+let lastTarget = "";   // 最近一段录像里可以改名的那个文件
+let pendingName = "";  // 停止时填的名字，转码完成后自动应用
+let canNameNow = false;
+let nameMode = "new";  // new=停录后命名；edit=文件列表里改名
+let nameTarget = "";
+
+function labelOf(file) {
+  const stem = file.replace(/\.mp4$/i, "");
+  const m = stem.match(/^\d{8}_\d{6}_?(.*)$/);
+  const label = m ? m[1] : stem;
+  return label === "h264" ? "" : label;
+}
+function openNameModal(file, editing) {
+  nameMode = editing ? "edit" : "new";
+  nameTarget = file;
+  $("name-modal-title").textContent = editing ? "重命名录像" : "给这段录像命名";
+  $("name-modal-file").textContent = editing ? "" : "文件：" + file;
+  $("name-modal-file").style.display = editing ? "none" : "";
+  $("btn-name-cancel").textContent = editing ? "取消" : "稍后";
+  $("rec-name").value = editing ? labelOf(file) : "";
+  $("name-modal").classList.remove("hide");
+  $("rec-name").focus();
+}
+function closeNameModal() { $("name-modal").classList.add("hide"); }
+
+async function toggleRec() {
+  let st;
+  try { st = await api("/api/rec/status"); } catch (e) { return; }
+  if (st.active) {
+    const r = await postJson("/api/rec/stop", {});
+    if (!r.ok) { toast(r.error || "停止失败"); pollRecStatus(); return; }
+    lastTarget = r.file;
+    recordingNow = false;
+    setFeedMark();
+    openNameModal(r.file);   // 停止即弹窗，名字先记下，转码完自动应用
+  } else {
+    const r = await postJson("/api/rec/start", {});
+    if (!r.ok) { toast("没能开始录制：" + (r.error || "")); return; }
+    lastTarget = r.file;
+    pendingName = "";
+    canNameNow = false;
+    recordingNow = true;
+    setFeedMark();
+    toast("录制中：" + r.file);
+  }
+  pollRecStatus();
+}
+
+function pollRecStatus() {
+  if (recTimer) return;
+  recTimer = setInterval(async () => {
+    let s;
+    try { s = await api("/api/rec/status"); } catch (e) { return; }
+    const recBtn = $("btn-rec");
+    recordingNow = !!s.recording;
+    setFeedMark();
+    recBtn.textContent = s.active ? "停止录制" : (s.transcode && s.transcode.running ? "转码中" : "开始录制");
+    recBtn.disabled = !s.active && !!(s.transcode && s.transcode.running);
+    recBtn.classList.toggle("on", s.active);
+    $("rec-state").textContent = s.error || (s.recording
+      ? ("录制中 " + s.seconds + "s")
+      : (s.file ? "已停止" : "—"));
+    const t = s.transcode || {};
+    if (t.running) {
+      $("rec-trans").textContent = "转码中：" + t.input + " → " + t.output;
+    } else if (t.error) {
+      $("rec-trans").textContent = "转码失败：" + t.error + "（原件已保留）";
+    } else if (t.output && !s.recording) {
+      $("rec-trans").textContent = t.deleted_original
+        ? ("转码完成：" + t.output + " · 原始 MJPG 已删除")
+        : ("转码完成：" + t.output);
+      lastTarget = t.output;
+    } else {
+      $("rec-trans").textContent = "";
+    }
+    canNameNow = !s.active && !t.running && !s.error && !!(t.output || (s.file && t.error));
+    if (canNameNow) {
+      lastTarget = t.error ? s.file : (t.output || s.file);
+      if (pendingName) {
+        const name = pendingName;
+        pendingName = "";
+        await doRename(lastTarget, name);
+      }
+    }
+    if (!s.active && !t.running) {
+      clearInterval(recTimer); recTimer = null;
+      loadRecFiles();
+    }
+  }, 1000);
+}
+
+async function confirmName() {
+  const name = $("rec-name").value.trim();
+  closeNameModal();
+  if (nameMode === "edit") {
+    if (!nameTarget) return;
+    if (!name || name === labelOf(nameTarget)) return;
+    await doRename(nameTarget, name);
+    return;
+  }
+  if (!name) { toast("保持时间戳文件名"); return; }
+  if (canNameNow && lastTarget) {
+    await doRename(lastTarget, name);   // 转码已完成，立刻改名
+  } else {
+    pendingName = name;                 // 还在转码，记下来等完成自动改
+    toast("名称已记下，转码完成后自动应用");
+  }
+}
+
+async function doRename(target, name) {
+  const r = await postJson("/api/rec/rename", {file: target, name: name});
+  if (!r.ok) { toast(r.error || "命名失败"); return; }
+  lastTarget = r.name;
+  toast(r.msg);
+  await loadRecFiles();
+}
+
+async function deleteRecFile(name) {
+  if (!confirm("删除 " + name + "？删了就找不回来了。")) return;
+  const r = await postJson("/api/rec/delete", {file: name});
+  if (!r.ok) { toast(r.error || "删除失败"); return; }
+  if (lastTarget === name) {
+    lastTarget = "";
+    pendingName = "";
+    canNameNow = false;
+  }
+  toast(r.msg);
+  await loadRecFiles();
+}
+
+async function loadRecFiles() {
+  let r;
+  try { r = await api("/api/rec/files"); } catch (e) { return; }
+  const box = $("rec-files");
+  box.innerHTML = "";
+  (r.files || []).forEach(f => {
+    const item = document.createElement("div");
+    item.className = "file";
+    const name = document.createElement("span");
+    name.className = "name"; name.textContent = f.name;
+    const size = document.createElement("span");
+    size.className = "sz"; size.textContent = f.mb + " MB";
+    const ren = document.createElement("button");
+    ren.textContent = "重命名"; ren.onclick = () => openNameModal(f.name, true);
+    const del = document.createElement("button");
+    del.textContent = "删除"; del.onclick = () => deleteRecFile(f.name);
+    item.append(name, size, ren, del);
+    box.appendChild(item);
+  });
+  if (!(r.files || []).length) box.innerHTML = '<p class="sub">video/ 下还没有录像</p>';
+}
+
+// ---------- 曝光调试 ----------
+let ctrlDefs = [];
+
+async function loadCtrls() {
+  let r;
+  try { r = await api("/api/camera/controls"); }
+  catch (e) { $("ctrl-saved").textContent = "读不到相机参数"; return; }
+  if (!r.ok) { $("ctrl-saved").textContent = "读不到相机参数：" + (r.error || ""); return; }
+  ctrlDefs = r.controls || [];
+  renderCtrls();
+  const s = r.saved || {};
+  $("ctrl-state").textContent = s.controls ? "已记住参数" : "未记住参数";
+  $("ctrl-saved").textContent = s.controls
+    ? ("上次记住：" + JSON.stringify(s.controls) + "（" + (s.at || "") + "）")
+    : "";
+}
+
+function renderCtrls() {
+  const box = $("ctrls");
+  box.innerHTML = "";
+  ctrlDefs.forEach(c => {
+    const row = document.createElement("div");
+    row.className = "kv";
+    const label = document.createElement("label");
+    label.textContent = c.name === "exposure_time_absolute" ? "曝光(100µs)" : "增益";
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;gap:8px;align-items:center";
+    const rng = document.createElement("input");
+    rng.type = "range";
+    rng.id = "ctrl-" + c.name;
+    rng.min = (c.min != null) ? c.min : 0;
+    rng.max = (c.max != null) ? c.max : 100;
+    rng.step = c.step || 1;
+    rng.value = (c.value != null) ? c.value : rng.min;
+    const val = document.createElement("span");
+    val.className = "sub";
+    val.textContent = rng.value;
+    rng.oninput = () => { val.textContent = rng.value; };
+    wrap.append(rng, val);
+    row.append(label, wrap);
+    box.appendChild(row);
+  });
+}
+
+async function applyCtrls(auto) {
+  const values = {};
+  ctrlDefs.forEach(c => values[c.name] = parseInt($("ctrl-" + c.name).value, 10));
+  const r = await postJson("/api/camera/controls", auto ? {auto: true} : {values});
+  if (!r.ok) { toast(r.error || "应用失败"); return; }
+  toast(r.msg);
+  await loadCtrls();
+  $("ctrl-state").textContent = auto ? "已恢复自动" : "已应用固定曝光";
+}
+
+async function saveCtrls() {
+  const r = await postJson("/api/camera/controls/save", {});
+  if (!r.ok) { toast(r.error || "保存失败"); return; }
+  toast(r.msg);
+  await loadCtrls();
+  $("ctrl-state").textContent = "已记住当前值";
+}
+
+$("cam-dev").addEventListener("change", async () => {
+  const dev = $("cam-dev").value;
+  if (dev) await startCam(dev);   // 换镜头直接用新设备重开，后端会先关旧流
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("name-modal").classList.contains("hide")) closeNameModal();
+});
+loadProgress(true);
+loadNet();   // 页面一打开就显示当前 IP，不用点按钮
+</script>
+</body>
+</html>
