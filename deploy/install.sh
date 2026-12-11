@@ -1,43 +1,102 @@
 #!/bin/bash
-# 安装 / 更新 X5_Check 开机服务。
-#   bash deploy/install.sh                  # 默认 8088
+# 一键安装：补齐依赖 + 装成开机服务。
+#   bash deploy/install.sh                  # 装依赖并注册服务（默认 8088）
 #   PORT=8090 bash deploy/install.sh        # 换端口
+#   bash deploy/install.sh --deps-only      # 只补依赖，不碰服务
+#   bash deploy/install.sh --no-deps        # 只装服务，跳过依赖检查
 #   bash deploy/install.sh --uninstall      # 停用并删除服务
 set -euo pipefail
 
 SERVICE=x5-check
 UNIT=/etc/systemd/system/${SERVICE}.service
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd)
+PY=/usr/bin/python3
 PORT=${PORT:-8088}
+SKIP_DEPS=0
+DEPS_ONLY=0
+ACTION=""
 
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
     SUDO="sudo"
 fi
 
-if [ "${1:-}" = "--uninstall" ]; then
+usage() {
+    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --uninstall) ACTION=uninstall ;;
+        --no-deps)   SKIP_DEPS=1 ;;
+        --deps-only) DEPS_ONLY=1 ;;
+        -h|--help)   usage; exit 0 ;;
+        *) echo "未知参数: $arg（--help 看用法）" >&2; exit 1 ;;
+    esac
+done
+
+if [ "${ACTION}" = "uninstall" ]; then
     $SUDO systemctl disable --now "${SERVICE}" 2>/dev/null || true
     $SUDO rm -f "${UNIT}"
     $SUDO systemctl daemon-reload
-    echo "已卸载 ${SERVICE}（仓库文件和进度数据未删除）"
+    echo "已卸载 ${SERVICE}（仓库文件、data/ 与 video/ 未删除）"
     exit 0
 fi
 
+# ---------- 依赖 ----------
+# 相机取流与控制、录制转码、网页都靠这几样；缺哪个装哪个，不重复装。
+apt_pkgs=()
+[ -x "${PY}" ] || apt_pkgs+=("python3")
+command -v ffmpeg >/dev/null 2>&1 || apt_pkgs+=("ffmpeg")
+command -v v4l2-ctl >/dev/null 2>&1 || apt_pkgs+=("v4l-utils")
+"${PY}" -c "import flask" >/dev/null 2>&1 || apt_pkgs+=("python3-flask")
+"${PY}" -c "import cv2, numpy" >/dev/null 2>&1 || apt_pkgs+=("python3-opencv")
+
+install_deps() {
+    if [ ${#apt_pkgs[@]} -eq 0 ]; then
+        echo "依赖已齐：python3 / flask / opencv / ffmpeg / v4l-utils"
+        return 0
+    fi
+    echo "需要安装：${apt_pkgs[*]}"
+    if ! command -v apt-get >/dev/null 2>&1; then
+        echo "错误：系统没有 apt-get，请手动安装上述依赖后重试" >&2
+        return 1
+    fi
+    $SUDO apt-get update
+    $SUDO apt-get install -y "${apt_pkgs[@]}"
+
+    # apt 源里没有 opencv/flask 时退到 pip（Ubuntu 22.04 需要 --break-system-packages）
+    if ! "${PY}" -c "import cv2, numpy" >/dev/null 2>&1 \
+       || ! "${PY}" -c "import flask" >/dev/null 2>&1; then
+        echo "apt 没装全，改用 pip 补 python 包"
+        $SUDO apt-get install -y python3-pip
+        $SUDO "${PY}" -m pip install --break-system-packages --upgrade \
+            opencv-python-headless flask numpy
+    fi
+
+    command -v ffmpeg >/dev/null 2>&1 || { echo "错误：ffmpeg 仍不可用" >&2; return 1; }
+    "${PY}" -c "import cv2, numpy, flask" >/dev/null 2>&1 || {
+        echo "错误：python 依赖仍不完整，试 ${PY} -c 'import cv2, flask'" >&2
+        return 1
+    }
+    echo "依赖安装完成"
+}
+
+if [ "${SKIP_DEPS}" -eq 0 ]; then
+    install_deps
+fi
+if [ "${DEPS_ONLY}" -eq 1 ]; then
+    echo "只装依赖，服务未改动"
+    exit 0
+fi
+
+# ---------- 服务 ----------
 if [ ! -f "${APP_DIR}/first_run.py" ]; then
     echo "错误：${APP_DIR} 下找不到 first_run.py" >&2
     exit 1
 fi
 if ! [ "${PORT}" -ge 1 ] 2>/dev/null; then
     echo "错误：PORT=${PORT} 不是合法端口" >&2
-    exit 1
-fi
-if ! command -v /usr/bin/python3 >/dev/null 2>&1; then
-    echo "错误：没有 /usr/bin/python3" >&2
-    exit 1
-fi
-if ! /usr/bin/python3 -c "import cv2, flask" >/dev/null 2>&1; then
-    echo "错误：/usr/bin/python3 缺依赖，先装 flask 与 opencv-python" >&2
-    echo "      /usr/bin/python3 -c 'import cv2, flask'" >&2
     exit 1
 fi
 

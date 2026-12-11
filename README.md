@@ -27,6 +27,8 @@ which ffmpeg v4l2-ctl
 v4l2-ctl --list-devices
 ```
 
+不用手动装，`bash deploy/install.sh` 会把这些缺的一起补上（见下一节）。
+
 ## 启动
 
 手动跑（前台，Ctrl+C 停）：
@@ -47,18 +49,27 @@ python3 first_run.py --port 8088
 
 启动后终端会打印可用地址，浏览器打开 `http://<板子IP>:8088`。
 
-## 开机自启
+## 一键安装（依赖 + 开机服务）
 
 ```bash
 cd /root/Desktop/X5_Check
-bash deploy/install.sh              # 安装并立即启动，默认 8088
+bash deploy/install.sh              # 补依赖、装服务、立即启动，默认 8088
 PORT=8090 bash deploy/install.sh     # 换端口
-bash deploy/install.sh --uninstall   # 停用并删除服务
+bash deploy/install.sh --deps-only   # 只补依赖，不碰服务
+bash deploy/install.sh --no-deps     # 只装服务，跳过依赖检查
+bash deploy/install.sh --uninstall   # 停用并删除服务（不动仓库和 data/、video/）
 ```
 
-脚本做的事：把 `deploy/x5-check.service` 里的 `__APP_DIR__` 换成本仓库实际路径，写到 `/etc/systemd/system/x5-check.service`，然后 `daemon-reload` + `enable --now`。
+脚本按顺序做四件事：
 
-手工安装等价步骤：
+1. **查依赖**：`python3`、`flask`、`cv2`/`numpy`、`ffmpeg`、`v4l2-ctl`，只列缺的那些。
+2. **补依赖**：走 apt 装 `python3-flask`、`python3-opencv`、`ffmpeg`、`v4l-utils`；如果 apt 源里没有 Python 包，自动退到 `pip --break-system-packages` 装 `opencv-python-headless flask numpy`。装完复检一遍，仍不齐就报错退出，不会留一个起不来的服务。
+3. **写服务**：把 `deploy/x5-check.service` 里的 `__APP_DIR__` 换成本仓库实际路径和端口，写到 `/etc/systemd/system/x5-check.service`。
+4. **启动**：`daemon-reload` + `enable`（开机自启）+ `restart`，最后确认进程在跑。
+
+需要 root，非 root 时脚本自动加 `sudo`（会要密码；没有免密 sudo 就先 `sudo bash deploy/install.sh`）。需要联网装包。
+
+手工安装等价步骤（依赖自己装）：
 
 ```bash
 sed "s#__APP_DIR__#$(pwd)#g" deploy/x5-check.service | sudo tee /etc/systemd/system/x5-check.service
