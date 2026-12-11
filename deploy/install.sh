@@ -71,8 +71,10 @@ apt_pkgs=()
 [ -x "${PY}" ] || apt_pkgs+=("python3")
 command -v ffmpeg >/dev/null 2>&1 || apt_pkgs+=("ffmpeg")
 command -v v4l2-ctl >/dev/null 2>&1 || apt_pkgs+=("v4l-utils")
-"${PY}" -c "import flask" >/dev/null 2>&1 || apt_pkgs+=("python3-flask")
-"${PY}" -c "import cv2, numpy" >/dev/null 2>&1 || apt_pkgs+=("python3-opencv")
+# 这里必须用 $SUDO 探测：服务是 User=root 运行的，只有 root 能 import 才算真的齐。
+# 用调用者身份探测会把 pip --user 装在 ~/.local 的包误判成可用，服务起来照样崩。
+$SUDO "${PY}" -c "import flask" >/dev/null 2>&1 || apt_pkgs+=("python3-flask")
+$SUDO "${PY}" -c "import cv2, numpy" >/dev/null 2>&1 || apt_pkgs+=("python3-opencv")
 
 install_deps() {
     if [ ${#apt_pkgs[@]} -eq 0 ]; then
@@ -80,6 +82,7 @@ install_deps() {
         return 0
     fi
     echo "需要安装：${apt_pkgs[*]}"
+    echo "（要联网，apt 会跑一会儿，中途别按 Ctrl+C）"
     if ! command -v apt-get >/dev/null 2>&1; then
         echo "错误：系统没有 apt-get，请手动安装上述依赖后重试" >&2
         return 1
@@ -88,8 +91,8 @@ install_deps() {
     $SUDO apt-get install -y "${apt_pkgs[@]}"
 
     # apt 源里没有 opencv/flask 时退到 pip（Ubuntu 22.04 需要 --break-system-packages）
-    if ! "${PY}" -c "import cv2, numpy" >/dev/null 2>&1 \
-       || ! "${PY}" -c "import flask" >/dev/null 2>&1; then
+    if ! $SUDO "${PY}" -c "import cv2, numpy" >/dev/null 2>&1 \
+       || ! $SUDO "${PY}" -c "import flask" >/dev/null 2>&1; then
         echo "apt 没装全，改用 pip 补 python 包"
         $SUDO apt-get install -y python3-pip
         $SUDO "${PY}" -m pip install --break-system-packages --upgrade \
@@ -97,8 +100,8 @@ install_deps() {
     fi
 
     command -v ffmpeg >/dev/null 2>&1 || { echo "错误：ffmpeg 仍不可用" >&2; return 1; }
-    "${PY}" -c "import cv2, numpy, flask" >/dev/null 2>&1 || {
-        echo "错误：python 依赖仍不完整，试 ${PY} -c 'import cv2, flask'" >&2
+    $SUDO "${PY}" -c "import cv2, numpy, flask" >/dev/null 2>&1 || {
+        echo "错误：python 依赖仍不完整，试 sudo ${PY} -c 'import cv2, flask'" >&2
         return 1
     }
     echo "依赖安装完成"
