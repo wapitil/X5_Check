@@ -1,0 +1,24 @@
+[Unit]
+Description=X5 现场监控门户（自检 / 相机 / 录像）
+Documentation=file://__APP_DIR__/README.md
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=__APP_DIR__
+Environment=PYTHONUNBUFFERED=1
+# 端口与参数在这里改；PORTAL_HOSTNAME / WIFI_IFACE 按需追加
+Environment=PORT=8088
+Environment=PORTAL_HOSTNAME=
+Environment=WIFI_IFACE=wlan0
+ExecStart=/usr/bin/python3 __APP_DIR__/first_run.py --port ${PORT}
+Restart=always
+RestartSec=3
+# 相机与网络配置需要 root，不做文件系统/设备沙箱
+KillMode=mixed
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
