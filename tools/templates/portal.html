@@ -203,11 +203,17 @@
   .quality-bar #btn-compare { flex: none; padding: 7px 13px; font-size: 11.5px; }
 
   /* 冻结帧：在画面上直接框选，框本地即时跟手，图片由服务端补上 */
-  .still-layer { position: absolute; inset: 0; background: #000; display: none; }
+  .still-layer {
+    position: absolute; inset: 0; background: #000; display: none;
+    touch-action: none; user-select: none; cursor: crosshair;
+  }
   .still-layer.show { display: block; }
+  /* 图片只负责显示：pointer-events 关掉，否则浏览器会启动原生图片拖拽，
+     拖到一半就 pointercancel，框选直接失效 */
   .still-layer img {
     position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: contain; cursor: crosshair; touch-action: none;
+    object-fit: contain; pointer-events: none;
+    -webkit-user-drag: none; user-select: none;
   }
   .still-sel {
     position: absolute; pointer-events: none; border: 1px solid var(--live);
@@ -440,7 +446,7 @@
           <img id="still-img" alt="用于对比的冻结画面">
           <div class="still-sel" id="still-sel"></div>
           <div class="still-bar">
-            <span class="tip" id="still-tip">在这张图上拖一个方框选细节</span>
+            <span class="tip" id="still-tip">拖方框选范围，单击只移窗口；框越小放得越大</span>
             <span class="spacer"></span>
             <button onclick="captureCompare()">重拍</button>
             <button onclick="backToLive()">回到实时</button>
@@ -469,7 +475,7 @@
           <button onclick="backToLive()">收起</button>
         </div>
         <div class="compare-grid" id="compare-grid"></div>
-        <p class="hint">在画面上框选位置，框本地立即响应；细节图要等服务端算完（远程约 1~2 秒）。录像里始终是相机原始画面。</p>
+        <p class="hint">在大图上拖方框＝选范围（框越小放得越大），单击＝把这个窗口平移到该处；下面四张是同一块区域的不同档位。</p>
       </div>
       <div class="control-rail">
         <select id="cam-dev" aria-label="摄像头设备"><option value="">— 选择摄像头 —</option></select>
@@ -1252,6 +1258,7 @@ function drawSel(c) {
 
 function beginSelect(ev) {
   if (!cmpData) return;
+  if (ev.target.closest && ev.target.closest(".still-bar")) return;  // 工具条不参与框选
   const g = stillGeom();
   if (!g) return;
   ev.preventDefault();
@@ -1262,7 +1269,8 @@ function beginSelect(ev) {
     side: 0, left: 0, top: 0,
   };
   $("still-sel").classList.add("dragging");
-  if (ev.target.setPointerCapture) ev.target.setPointerCapture(ev.pointerId);
+  const layer = $("still-layer");
+  if (layer.setPointerCapture) layer.setPointerCapture(ev.pointerId);
 }
 
 function updateSelect(ev) {
@@ -1281,6 +1289,10 @@ function updateSelect(ev) {
   box.style.top = (g.oy + sel.top) + "px";
   box.style.width = sel.side + "px";
   box.style.height = sel.side + "px";
+  if (cmpData && sel.side > 0) {
+    const px = Math.round(sel.side / g.w * cmpData.frame.width);
+    $("still-tip").textContent = "选区 " + px + "px · 松手放大这块";
+  }
 }
 
 async function endSelect() {
@@ -1289,7 +1301,12 @@ async function endSelect() {
   sel = null;
   $("still-sel").classList.remove("dragging");
   if (!cmpData) return;
-  if (st.side < 10) { drawSel(cmpData.crop); return; }   // 太小的拖动当作误触
+  $("still-tip").textContent = "拖方框选范围，单击只移窗口；框越小放得越大";
+  if (st.side < 8) {
+    // 单击：把细节窗口平移到点到的位置，放大倍数保持不变
+    await requestCrop(st.sx / st.g.w, st.sy / st.g.h, cmpData.crop.size);
+    return;
+  }
   await requestCrop((st.left + st.side / 2) / st.g.w,
                     (st.top + st.side / 2) / st.g.h,
                     st.side / st.g.w * cmpData.frame.width);
@@ -1411,10 +1428,11 @@ async function applySharpness() {
 }
 
 
-$("still-img").addEventListener("pointerdown", beginSelect);
-$("still-img").addEventListener("pointermove", updateSelect);
-$("still-img").addEventListener("pointerup", endSelect);
-$("still-img").addEventListener("pointercancel", endSelect);
+// 事件挂在容器上，不挂在 <img> 上：图片一旦接管指针就会触发原生拖拽
+$("still-layer").addEventListener("pointerdown", beginSelect);
+$("still-layer").addEventListener("pointermove", updateSelect);
+$("still-layer").addEventListener("pointerup", endSelect);
+$("still-layer").addEventListener("pointercancel", endSelect);
 // 冻结帧是异步加载的，图到位后再画选区；窗口尺寸变化也要跟着重画
 $("still-img").addEventListener("load", () => {
   if (cmpData && $("still-layer").classList.contains("show")) drawSel(cmpData.crop);
