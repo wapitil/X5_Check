@@ -76,7 +76,7 @@ def api_net_dhcp():
 # ---------------- 相机（复用 camera.py，独占一把锁） ----------------
 # 网页可选清晰度档位；默认 1080p
 QUALITY_SIZES = {"1080p": (1920, 1080), "2592x1944": (2592, 1944)}
-_quality = "1080p"
+_quality = "2592x1944"
 
 # 软件清晰化配置；默认关闭，只作用于预览与快照
 _enhance = dict(ENHANCE_DEFAULTS)
