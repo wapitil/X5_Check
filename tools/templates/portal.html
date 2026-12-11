@@ -368,6 +368,32 @@
       </div>
     </details>
 
+    <details class="drawer" id="enhance-box">
+      <summary>清晰化（软件） <span class="state" id="enh-state">未启用</span></summary>
+      <div class="drawer-body">
+        <p class="sub">只作用于画面预览与快照，不改变录像文件。用于人眼尝试看清织物纹理，逐项调节实时生效。</p>
+        <div class="kv"><label>启用清晰化</label><div class="action-row">
+          <button id="enh-toggle" onclick="toggleEnhance()">启用</button>
+        </div></div>
+        <div class="kv"><label>降噪</label><input type="number" id="enh-denoise" min="0" max="3" step="0.1" value="0" onchange="applyEnhance()"></div>
+        <div class="kv"><label>局部对比</label><input type="number" id="enh-clahe" min="0" max="5" step="0.1" value="0" onchange="applyEnhance()"></div>
+        <div class="kv"><label>锐化</label><input type="number" id="enh-sharpen" min="0" max="2" step="0.1" value="0" onchange="applyEnhance()"></div>
+        <div class="action-row">
+          <button onclick="applyEnhance()">应用参数</button>
+          <button onclick="resetEnhance()">全部归零</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="drawer" id="sharp-box">
+      <summary>相机锐度（硬件） <span class="state" id="sharp-state">—</span></summary>
+      <div class="drawer-body">
+        <p class="sub">相机硬件锐度，停流写入后重开预览（会闪一下）；录制中不可调。参数会写进录像。</p>
+        <div class="kv"><label>锐度</label><input type="number" id="sharp-value" min="1" max="65535" step="1" value="5" onchange="applySharpness()"></div>
+        <div class="action-row"><button onclick="applySharpness()">写入锐度</button><button onclick="loadSharpness()">读取当前</button></div>
+      </div>
+    </details>
+
     <div class="ledger">
       <div class="ledger-head"><h3>录像文件</h3><button onclick="loadRecFiles()">刷新</button></div>
       <div class="files" id="rec-files"></div>
@@ -442,7 +468,7 @@ function goto(i) {
   if (i === 1) loadNet();
   if (i === 2) {
     loadDevices();
-    loadRecFiles(); pollRecStatus(); loadCtrls();
+    loadRecFiles(); pollRecStatus(); loadCtrls(); loadEnhance(); loadSharpness();
   }
 }
 
@@ -890,6 +916,76 @@ async function saveCtrls() {
   await loadCtrls();
   $("ctrl-state").textContent = "已记住当前值";
 }
+
+// ---------- 软件清晰化 ----------
+let enhEnabled = false;
+
+function renderEnh(e) {
+  enhEnabled = !!e.enabled;
+  $("enh-denoise").value = e.denoise ?? 0;
+  $("enh-clahe").value = e.clahe ?? 0;
+  $("enh-sharpen").value = e.sharpen ?? 0;
+  $("enh-toggle").textContent = enhEnabled ? "关闭" : "启用";
+  $("enh-toggle").classList.toggle("ok", enhEnabled);
+  $("enh-state").textContent = enhEnabled ? "已启用" : "未启用";
+}
+
+async function loadEnhance() {
+  try {
+    const r = await api("/api/camera/enhance");
+    if (r.ok) renderEnh(r.enhance);
+  } catch (e) {}
+}
+
+function collectEnh() {
+  return {
+    enabled: enhEnabled,
+    denoise: parseFloat($("enh-denoise").value || "0"),
+    clahe: parseFloat($("enh-clahe").value || "0"),
+    sharpen: parseFloat($("enh-sharpen").value || "0"),
+  };
+}
+
+async function applyEnhance() {
+  const r = await postJson("/api/camera/enhance", collectEnh());
+  if (!r.ok) { toast(r.error || "设置失败"); return; }
+  renderEnh(r.enhance);
+  if (camRunning) { $("cam-img").src = "/video_feed?t=" + Date.now(); }
+}
+
+async function toggleEnhance() {
+  enhEnabled = !enhEnabled;
+  await applyEnhance();
+}
+
+async function resetEnhance() {
+  $("enh-denoise").value = 0;
+  $("enh-clahe").value = 0;
+  $("enh-sharpen").value = 0;
+  await applyEnhance();
+}
+
+// ---------- 相机硬件锐度 ----------
+async function loadSharpness() {
+  try {
+    const r = await api("/api/camera/sharpness");
+    if (!r.ok) { $("sharp-state").textContent = r.error || "读取失败"; return; }
+    $("sharp-value").min = r.min ?? 1;
+    $("sharp-value").max = r.max ?? 65535;
+    $("sharp-value").value = r.value ?? 5;
+    $("sharp-state").textContent = "当前 " + r.value;
+  } catch (e) { $("sharp-state").textContent = "读取失败"; }
+}
+
+async function applySharpness() {
+  const v = parseInt($("sharp-value").value, 10);
+  if (isNaN(v)) { toast("请输入锐度数值"); return; }
+  const r = await postJson("/api/camera/sharpness", {value: v});
+  if (!r.ok) { toast(r.error || "写入失败"); return; }
+  toast(r.msg);
+  $("sharp-state").textContent = "当前 " + r.value;
+}
+
 
 $("cam-dev").addEventListener("change", async () => {
   const dev = $("cam-dev").value;

@@ -24,6 +24,7 @@ if str(TOOLS_DIR) not in sys.path:
 from tools.camera import (  # noqa: E402
     FALLBACK_MODE,
     RawMjpegStream,
+    apply_controls_subset,
     clamp_ctrl,
     ctrl_ranges,
     mjpg_modes,
@@ -31,6 +32,7 @@ from tools.camera import (  # noqa: E402
     read_ctrl,
     set_ctrl,
 )
+from tools.enhance import DEFAULTS as ENHANCE_DEFAULTS, clamp_config, enhance_jpeg  # noqa: E402
 from tools.network import IFACE_DEFAULT, NetworkManager, net_state  # noqa: E402
 from tools.progress import (  # noqa: E402
     PROGRESS_FILE, STEPS, load_progress, mark_done, remember_camera_device,
@@ -76,6 +78,9 @@ def api_net_dhcp():
 QUALITY_SIZES = {"1080p": (1920, 1080), "2592x1944": (2592, 1944)}
 _quality = "1080p"
 
+# 软件清晰化配置；默认关闭，只作用于预览与快照
+_enhance = dict(ENHANCE_DEFAULTS)
+
 _cam_lock = threading.Lock()
 _stream = None
 _device = None
@@ -107,7 +112,6 @@ def restore_auto_exposure(device):
     for value in (3, 0):
         set_ctrl(device, "auto_exposure", value)
         if read_ctrl(device, "auto_exposure") == value:
-            set_ctrl(device, "white_balance_automatic", 1)
             return value
     return None
 
@@ -117,9 +121,15 @@ def open_stream(device, fixed_exposure=False, target_size=None):
     close_stream()
     mode = pick_mode(device, target_size) if device else dict(FALLBACK_MODE)
     stream = RawMjpegStream(device, mode["width"], mode["height"], mode["fps"])
+
+    def prepare():
+        # 开流前固化白平衡，与生产检测一致；不写曝光，曝光由网页控制
+        apply_controls_subset(device, ("white_balance_automatic",
+                                       "white_balance_temperature"))
+
     stream.configure(
         mode["width"], mode["height"], mode["fps"],
-        prepare=None,
+        prepare=prepare,
     )
     _stream, _device = stream, device
     return stream
@@ -237,6 +247,55 @@ def api_camera_quality():
     return jsonify({"ok": True, "quality": key, "msg": "清晰度已切换"})
 
 
+@app.get("/api/camera/enhance")
+def api_camera_enhance_get():
+    return jsonify({"ok": True, "enhance": dict(_enhance), "defaults": ENHANCE_DEFAULTS})
+
+
+@app.post("/api/camera/enhance")
+def api_camera_enhance_set():
+    global _enhance
+    payload = request.get_json(silent=True) or {}
+    _enhance = clamp_config(payload)
+    return jsonify({"ok": True, "enhance": dict(_enhance)})
+
+
+@app.get("/api/camera/sharpness")
+def api_camera_sharpness_get():
+    device, err, code = _pick_camera_or_error()
+    if err:
+        return err, code
+    lo, hi, step = ctrl_ranges(device).get("sharpness", (None, None, None))
+    return jsonify({"ok": True, "value": read_ctrl(device, "sharpness"),
+                    "min": lo, "max": hi, "step": step or 1})
+
+
+@app.post("/api/camera/sharpness")
+def api_camera_sharpness_set():
+    """停流写入相机锐度，再恢复预览；录制中禁止。"""
+    payload = request.get_json(silent=True) or {}
+    device, err, code = _pick_camera_or_error()
+    if err:
+        return err, code
+    try:
+        want = int(payload.get("value"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "锐度值无效"}), 400
+    with _cam_lock:
+        if _rec["active"]:
+            return jsonify({"ok": False, "error": "正在录制，请先停止录制再调锐度"}), 409
+        was_running = _stream is not None
+        close_stream()
+        set_ctrl(device, "sharpness", clamp_ctrl(want, ctrl_ranges(device).get("sharpness")))
+        if was_running:
+            try:
+                open_stream(device, target_size=QUALITY_SIZES.get(_quality))
+            except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+                return jsonify({"ok": False, "error": f"重开预览失败: {error}"})
+    value = read_ctrl(device, "sharpness")
+    return jsonify({"ok": True, "value": value, "msg": "锐度已写入"})
+
+
 @app.get("/api/camera/status")
 def api_camera_status():
     stream = _stream
@@ -254,6 +313,7 @@ def api_camera_snapshot():
     frame = stream.snapshot()
     if frame is None:
         return jsonify({"ok": False, "error": "相机还没出图"})
+    frame = enhance_jpeg(frame, _enhance)
     b64 = base64.b64encode(frame).decode()
     return jsonify({"ok": True, "image": f"data:image/jpeg;base64,{b64}"})
 
@@ -271,6 +331,7 @@ def video_feed():
                 if not stream.running:
                     break
                 continue
+            frame = enhance_jpeg(frame, _enhance)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                    + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
 

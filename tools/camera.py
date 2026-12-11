@@ -102,17 +102,31 @@ DEFAULT_CONTROLS = {
     "hue": 0,
     "gamma": 108,
     "sharpness": 5,
-    "white_balance_automatic": 1,
+    "white_balance_automatic": 0,
+    "white_balance_temperature": 4600,
     "power_line_frequency": 1,
     "backlight_compensation": 0,
 }
 
-# 先切手动曝光，再写曝光时间和增益。
-CONTROL_ORDER = ("auto_exposure", "exposure_time_absolute", "gain")
+# 关自动白平衡后写固定色温；曝光模式→曝光→增益顺序不变。
+CONTROL_ORDER = ("auto_exposure", "white_balance_automatic",
+                 "white_balance_temperature", "exposure_time_absolute", "gain")
 
 PREFER_SIZE = (1920, 1080)
 FPS_CEIL = 30.0
 FALLBACK_MODE = {"width": 1920, "height": 1080, "fps": 25}
+
+
+def apply_controls_subset(device, names):
+    """按 DEFAULT_CONTROLS 里的值写指定控制项（遵循 CONTROL_ORDER）。"""
+    ranges = ctrl_ranges(device)
+    order = [n for n in CONTROL_ORDER if n in names]
+    order += [n for n in names if n not in order]
+    for name in order:
+        if name not in DEFAULT_CONTROLS:
+            continue
+        set_ctrl(device, name,
+                 clamp_ctrl(DEFAULT_CONTROLS[name], ranges.get(name)))
 
 
 def apply_controls(device):
