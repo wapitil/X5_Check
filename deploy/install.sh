@@ -82,21 +82,30 @@ install_deps() {
         return 0
     fi
     echo "需要安装：${apt_pkgs[*]}"
-    echo "（要联网，apt 会跑一会儿，中途别按 Ctrl+C）"
     if ! command -v apt-get >/dev/null 2>&1; then
         echo "错误：系统没有 apt-get，请手动安装上述依赖后重试" >&2
         return 1
     fi
-    $SUDO apt-get update
-    $SUDO apt-get install -y "${apt_pkgs[@]}"
 
-    # apt 源里没有 opencv/flask 时退到 pip（Ubuntu 22.04 需要 --break-system-packages）
+    # 先用现有索引直接装。apt-get update 在不少现场网络上会长时间无输出地卡住，
+    # 而索引一般已经在了；装不上再更新索引重试一次，并限制超时不让它无限等。
+    if ! $SUDO apt-get install -y --no-install-recommends "${apt_pkgs[@]}"; then
+        echo "直接安装失败，更新索引后重试（单次超时 15 秒）"
+        $SUDO apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=1 \
+            update || echo "索引更新失败，继续尝试安装"
+        $SUDO apt-get install -y --no-install-recommends "${apt_pkgs[@]}" || true
+    fi
+
+    # 还缺 python 包就退到 pip：先国内镜像，失败再官方源
     if ! $SUDO "${PY}" -c "import cv2, numpy" >/dev/null 2>&1 \
        || ! $SUDO "${PY}" -c "import flask" >/dev/null 2>&1; then
         echo "apt 没装全，改用 pip 补 python 包"
-        $SUDO apt-get install -y python3-pip
+        $SUDO apt-get install -y --no-install-recommends python3-pip || true
         $SUDO "${PY}" -m pip install --break-system-packages --upgrade \
-            opencv-python-headless flask numpy
+            --timeout 15 -i https://pypi.tuna.tsinghua.edu.cn/simple \
+            flask numpy opencv-python-headless \
+          || $SUDO "${PY}" -m pip install --break-system-packages --upgrade \
+            --timeout 15 flask numpy opencv-python-headless
     fi
 
     command -v ffmpeg >/dev/null 2>&1 || { echo "错误：ffmpeg 仍不可用" >&2; return 1; }
