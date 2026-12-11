@@ -320,6 +320,7 @@ def api_camera_snapshot():
 
 @app.get("/video_feed")
 def video_feed():
+    raw = request.args.get("raw") == "1"   # raw=1：跳过清晰化，供“按住看原图”对比
     def frames():
         sequence = 0
         while True:
@@ -331,7 +332,8 @@ def video_feed():
                 if not stream.running:
                     break
                 continue
-            frame = enhance_jpeg(frame, _enhance)
+            if not raw:
+                frame = enhance_jpeg(frame, _enhance)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                    + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
 

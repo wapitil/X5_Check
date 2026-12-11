@@ -174,6 +174,33 @@
   .control-rail #cam-quality { flex: 0 0 150px; }
   .rail-state { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: auto; }
 
+  /* 清晰化档位条 + 按住看原图 */
+  .quality-bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 10px 12px; border-top: 1px solid var(--line-soft); background: var(--surface);
+  }
+  .quality-bar .q-label { font-size: 11.5px; color: var(--muted); }
+  .q-presets { display: flex; gap: 6px; }
+  .q-presets button {
+    min-width: 62px; padding: 7px 12px; border-radius: 2px;
+  }
+  .q-presets button.on {
+    border-color: var(--live); color: var(--live); background: rgba(63,214,164,.1);
+    font-weight: 600;
+  }
+  .quality-bar .q-state {
+    margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+  }
+  .quality-bar .q-state.live { color: var(--live); }
+  .stage .peek {
+    position: absolute; right: 12px; bottom: 12px; display: none;
+    padding: 8px 14px; border-radius: 2px; font-size: 12px;
+    background: rgba(14,16,19,.72); border-color: rgba(231,234,238,.35); color: var(--text);
+    backdrop-filter: blur(3px); user-select: none; touch-action: none;
+  }
+  .stage .peek.show { display: block; }
+  .stage .peek:active { border-color: var(--live); color: var(--live); }
+
   /* 最近一段：转码状态 + 命名入口 */
   .clip-strip {
     display: flex; gap: 12px; align-items: center; padding: 11px 13px;
@@ -338,6 +365,17 @@
       <div class="stage">
         <div class="ph" id="cam-ph">正在打开画面…</div>
         <img id="cam-img" alt="摄像头实时画面">
+        <button class="peek" id="peek-btn" type="button">按住看原图</button>
+      </div>
+      <div class="quality-bar">
+        <span class="q-label">清晰化</span>
+        <div class="q-presets" id="q-presets">
+          <button data-preset="off" onclick="setPreset('off')">原图</button>
+          <button data-preset="light" onclick="setPreset('light')">轻度</button>
+          <button data-preset="medium" onclick="setPreset('medium')">中度</button>
+          <button data-preset="strong" onclick="setPreset('strong')">强</button>
+        </div>
+        <span class="q-state" id="enh-state">原图</span>
       </div>
       <div class="control-rail">
         <select id="cam-dev" aria-label="摄像头设备"><option value="">— 选择摄像头 —</option></select>
@@ -368,29 +406,19 @@
       </div>
     </details>
 
-    <details class="drawer" id="enhance-box">
-      <summary>清晰化（软件） <span class="state" id="enh-state">未启用</span></summary>
+    <details class="drawer" id="adv-box">
+      <summary>高级设置 <span class="state" id="adv-state">默认</span></summary>
       <div class="drawer-body">
-        <p class="sub">只作用于画面预览与快照，不改变录像文件。用于人眼尝试看清织物纹理，逐项调节实时生效。</p>
-        <div class="kv"><label>启用清晰化</label><div class="action-row">
-          <button id="enh-toggle" onclick="toggleEnhance()">启用</button>
-        </div></div>
+        <p class="sub">上方档位按钮是快捷预设；这里可细调数值。软件清晰化只作用预览/快照，不写进录像。</p>
         <div class="kv"><label>降噪</label><input type="number" id="enh-denoise" min="0" max="3" step="0.1" value="0" onchange="applyEnhance()"></div>
         <div class="kv"><label>局部对比</label><input type="number" id="enh-clahe" min="0" max="5" step="0.1" value="0" onchange="applyEnhance()"></div>
         <div class="kv"><label>锐化</label><input type="number" id="enh-sharpen" min="0" max="2" step="0.1" value="0" onchange="applyEnhance()"></div>
+        <div class="kv"><label>相机锐度</label><input type="number" id="sharp-value" min="1" max="65535" step="1" value="5" onchange="applySharpness()"></div>
+        <p class="sub">相机锐度是硬件项，写入后会短暂断流重开、并写进录像；录制中不可调。</p>
         <div class="action-row">
-          <button onclick="applyEnhance()">应用参数</button>
-          <button onclick="resetEnhance()">全部归零</button>
+          <button onclick="applyEnhance()">应用微调</button>
+          <button onclick="applySharpness()">写入相机锐度</button>
         </div>
-      </div>
-    </details>
-
-    <details class="drawer" id="sharp-box">
-      <summary>相机锐度（硬件） <span class="state" id="sharp-state">—</span></summary>
-      <div class="drawer-body">
-        <p class="sub">相机硬件锐度，停流写入后重开预览（会闪一下）；录制中不可调。参数会写进录像。</p>
-        <div class="kv"><label>锐度</label><input type="number" id="sharp-value" min="1" max="65535" step="1" value="5" onchange="applySharpness()"></div>
-        <div class="action-row"><button onclick="applySharpness()">写入锐度</button><button onclick="loadSharpness()">读取当前</button></div>
       </div>
     </details>
 
@@ -469,6 +497,7 @@ function goto(i) {
   if (i === 2) {
     loadDevices();
     loadRecFiles(); pollRecStatus(); loadCtrls(); loadEnhance(); loadSharpness();
+    setupPeek();
   }
 }
 
@@ -917,17 +946,46 @@ async function saveCtrls() {
   $("ctrl-state").textContent = "已记住当前值";
 }
 
-// ---------- 软件清晰化 ----------
-let enhEnabled = false;
+// ---------- 清晰化档位 ----------
+const PRESETS = {
+  off:    {enabled: false, denoise: 0,   clahe: 0,   sharpen: 0},
+  light:  {enabled: true,  denoise: 0.4, clahe: 0.8, sharpen: 0.4},
+  medium: {enabled: true,  denoise: 0.6, clahe: 1.6, sharpen: 0.8},
+  strong: {enabled: true,  denoise: 0.8, clahe: 2.6, sharpen: 1.3},
+};
+const PRESET_LABEL = {off: "原图", light: "轻度", medium: "中度", strong: "强", custom: "自定义"};
+let curPreset = "off";
+
+function renderPreset(name) {
+  curPreset = name;
+  document.querySelectorAll("#q-presets button").forEach(b => {
+    b.classList.toggle("on", b.dataset.preset === name);
+  });
+  const st = $("enh-state");
+  st.textContent = name === "off" ? "原图（无处理）" : ("已开启：" + (PRESET_LABEL[name] || "自定义"));
+  st.classList.toggle("live", name !== "off");
+  // 有处理时露出“按住看原图”按钮
+  $("peek-btn").classList.toggle("show", name !== "off");
+  $("adv-state").textContent = name === "off" ? "默认" : (PRESET_LABEL[name] || "自定义");
+}
 
 function renderEnh(e) {
-  enhEnabled = !!e.enabled;
   $("enh-denoise").value = e.denoise ?? 0;
   $("enh-clahe").value = e.clahe ?? 0;
   $("enh-sharpen").value = e.sharpen ?? 0;
-  $("enh-toggle").textContent = enhEnabled ? "关闭" : "启用";
-  $("enh-toggle").classList.toggle("ok", enhEnabled);
-  $("enh-state").textContent = enhEnabled ? "已启用" : "未启用";
+  // 根据后端数值反推当前档位
+  let match = "custom";
+  if (!e.enabled) {
+    match = "off";
+  } else {
+    for (const [k, p] of Object.entries(PRESETS)) {
+      if (k === "off") continue;
+      if (Math.abs((e.denoise ?? 0) - p.denoise) < 0.05 &&
+          Math.abs((e.clahe ?? 0) - p.clahe) < 0.05 &&
+          Math.abs((e.sharpen ?? 0) - p.sharpen) < 0.05) { match = k; break; }
+    }
+  }
+  renderPreset(match);
 }
 
 async function loadEnhance() {
@@ -937,44 +995,53 @@ async function loadEnhance() {
   } catch (e) {}
 }
 
-function collectEnh() {
-  return {
-    enabled: enhEnabled,
-    denoise: parseFloat($("enh-denoise").value || "0"),
-    clahe: parseFloat($("enh-clahe").value || "0"),
-    sharpen: parseFloat($("enh-sharpen").value || "0"),
-  };
+async function postEnhance(cfg) {
+  const r = await postJson("/api/camera/enhance", cfg);
+  if (!r.ok) { toast(r.error || "设置失败"); return false; }
+  renderEnh(r.enhance);
+  if (camRunning) { $("cam-img").src = "/video_feed?t=" + Date.now(); }
+  return true;
+}
+
+async function setPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return;
+  if (await postEnhance(p)) toast("清晰化：" + PRESET_LABEL[name]);
 }
 
 async function applyEnhance() {
-  const r = await postJson("/api/camera/enhance", collectEnh());
-  if (!r.ok) { toast(r.error || "设置失败"); return; }
-  renderEnh(r.enhance);
-  if (camRunning) { $("cam-img").src = "/video_feed?t=" + Date.now(); }
+  await postEnhance({
+    enabled: true,
+    denoise: parseFloat($("enh-denoise").value || "0"),
+    clahe: parseFloat($("enh-clahe").value || "0"),
+    sharpen: parseFloat($("enh-sharpen").value || "0"),
+  });
 }
 
-async function toggleEnhance() {
-  enhEnabled = !enhEnabled;
-  await applyEnhance();
-}
-
-async function resetEnhance() {
-  $("enh-denoise").value = 0;
-  $("enh-clahe").value = 0;
-  $("enh-sharpen").value = 0;
-  await applyEnhance();
+// 按住看原图：暂时切到未处理画面，松开回到当前档位
+let peekReady = false;
+function setupPeek() {
+  if (peekReady) return;
+  peekReady = true;
+  const btn = $("peek-btn");
+  const img = $("cam-img");
+  const showRaw = () => { if (camRunning) img.src = "/video_feed?raw=1&t=" + Date.now(); };
+  const showProc = () => { if (camRunning) img.src = "/video_feed?t=" + Date.now(); };
+  btn.addEventListener("pointerdown", e => { e.preventDefault(); showRaw(); });
+  btn.addEventListener("pointerup", showProc);
+  btn.addEventListener("pointerleave", showProc);
+  btn.addEventListener("pointercancel", showProc);
 }
 
 // ---------- 相机硬件锐度 ----------
 async function loadSharpness() {
   try {
     const r = await api("/api/camera/sharpness");
-    if (!r.ok) { $("sharp-state").textContent = r.error || "读取失败"; return; }
+    if (!r.ok) return;
     $("sharp-value").min = r.min ?? 1;
     $("sharp-value").max = r.max ?? 65535;
     $("sharp-value").value = r.value ?? 5;
-    $("sharp-state").textContent = "当前 " + r.value;
-  } catch (e) { $("sharp-state").textContent = "读取失败"; }
+  } catch (e) {}
 }
 
 async function applySharpness() {
@@ -982,8 +1049,7 @@ async function applySharpness() {
   if (isNaN(v)) { toast("请输入锐度数值"); return; }
   const r = await postJson("/api/camera/sharpness", {value: v});
   if (!r.ok) { toast(r.error || "写入失败"); return; }
-  toast(r.msg);
-  $("sharp-state").textContent = "当前 " + r.value;
+  toast(r.msg + "（" + r.value + "）");
 }
 
 
