@@ -339,7 +339,7 @@ _last_compare = None       # 最近一次对比结果，只换细节块时保留
 CROP_DEFAULT = 640
 CROP_MIN = 120         # 框得越小放得越大，下限按源图像素算
 CROP_MAX = 1400
-THUMB_WIDTH = 900
+STILL_WIDTH = 1600     # 冻结帧宽度，供页面在上面框选
 
 
 def _data_url(jpeg):
@@ -357,12 +357,13 @@ def _crop_at(img, cx, cy, size):
     return img[top:top + size, left:left + size], left, top, size
 
 
-def _thumb_of(img, width):
-    height = img.shape[0]
-    if width <= THUMB_WIDTH:
+def _scaled(img, target_width):
+    """把图缩到指定宽度，用于页面上显示的冻结帧。"""
+    height, width = img.shape[:2]
+    if width <= target_width:
         return img
-    scale = THUMB_WIDTH / float(width)
-    return cv2.resize(img, (THUMB_WIDTH, int(round(height * scale))),
+    scale = target_width / float(width)
+    return cv2.resize(img, (target_width, int(round(height * scale))),
                       interpolation=cv2.INTER_AREA)
 
 
@@ -390,17 +391,17 @@ def _compare_payload(frame):
     height, width = img.shape[:2]
     variants, box = [], None
     for key, meta in ENHANCE_PRESETS.items():
-        out = enhance_image(img, meta["cfg"])          # 每档只处理一次，缩略与细节都取自它
+        out = enhance_image(img, meta["cfg"])          # 每档只处理一次
         patch, left, top, size = _crop_at(out, 0.5, 0.5, CROP_DEFAULT)
         box = _box_of(left, top, size, width, height)
         variants.append({
             "key": key,
             "label": meta["label"],
-            "thumb": _data_url(encode_jpeg(_thumb_of(out, width), 82)),
             "crop": _data_url(encode_jpeg(patch, 92)),
             "cfg": meta["cfg"],
         })
     return {"ok": True, "frame": {"width": width, "height": height},
+            "still": _data_url(encode_jpeg(_scaled(img, STILL_WIDTH), 85)),
             "crop": box, "variants": variants, "current": dict(_enhance),
             "time": time.strftime("%H:%M:%S")}
 

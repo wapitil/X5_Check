@@ -194,35 +194,56 @@
   .quality-bar .q-state.live { color: var(--live); }
   .quality-bar #btn-compare { flex: none; padding: 7px 13px; font-size: 11.5px; }
 
+  /* 冻结帧：在画面上直接框选，框本地即时跟手，图片由服务端补上 */
+  .still-layer { position: absolute; inset: 0; background: #000; display: none; }
+  .still-layer.show { display: block; }
+  .still-layer img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; cursor: crosshair; touch-action: none;
+  }
+  .still-sel {
+    position: absolute; pointer-events: none; border: 1px solid var(--live);
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, .3);
+  }
+  .still-sel.dragging { border-style: dashed; box-shadow: none; background: rgba(63,214,164,.1); }
+  .still-bar {
+    position: absolute; left: 10px; bottom: 10px; right: 10px;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 6px 8px; background: rgba(14,16,19,.74); border: 1px solid rgba(231,234,238,.22);
+  }
+  .still-bar .tip { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  .still-bar .spacer { margin-left: auto; }
+  .still-bar button { padding: 4px 9px; font-size: 11px; }
+
   .compare {
     display: grid; gap: 10px; padding: 12px 13px;
     border-top: 1px solid var(--line-soft); background: var(--surface);
   }
-  .compare-head { display: flex; align-items: center; gap: 9px; font-size: 11.5px; color: var(--muted); }
+  .compare-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
   .compare-head b { color: var(--text); font-weight: 600; }
   .compare-head .meta { font-family: var(--mono); font-size: 11px; color: var(--faint); }
   .compare-head .spacer { margin-left: auto; }
   .compare-head button { padding: 4px 9px; font-size: 11px; }
+  .busy {
+    display: none; align-items: center; gap: 6px; padding: 2px 8px;
+    border: 1px solid rgba(63,214,164,.4); color: var(--live); font-size: 11px;
+  }
+  .busy.show { display: inline-flex; }
+  .busy i {
+    width: 8px; height: 8px; border-radius: 50%; background: currentColor;
+    animation: blink 1s steps(2, end) infinite;
+  }
   .compare-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  .cmp-cell { display: grid; gap: 6px; align-content: start; padding: 6px; border: 1px solid var(--line-soft); background: var(--surface-hi); }
-  .cmp-cell.on { border-color: var(--live); }
-  .cmp-cell img { width: 100%; height: auto; display: block; background: #000; cursor: crosshair; }
-  .cmp-frame { position: relative; line-height: 0; }
-  .cmp-frame .shot-box {
-    position: absolute; pointer-events: none; border: 1px solid var(--live);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, .55);
+  .compare-grid.stale img { opacity: .45; }
+  .cmp-tile { display: grid; gap: 5px; }
+  .cmp-tile img {
+    width: 100%; aspect-ratio: 1/1; object-fit: cover; display: block;
+    background: #000; border: 1px solid var(--line-soft); cursor: zoom-in;
   }
-  .cmp-frame .drag-box {
-    position: absolute; pointer-events: none;
-    border: 1px dashed var(--live); background: rgba(63,214,164,.12);
-  }
-  .cmp-cell .cap { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
-  .cmp-cell .cap b { color: var(--text); font-weight: 600; }
-  .cmp-cell .cap button { margin-left: auto; padding: 3px 8px; font-size: 10.5px; }
-  .crop-grid .cmp-cell img { cursor: zoom-in; }
-  .compare-sub { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; color: var(--muted); }
-  .compare-sub b { color: var(--text); font-weight: 600; }
-  .compare-sub span { color: var(--faint); font-size: 11px; }
+  .cmp-tile.on img { border-color: var(--live); }
+  .cmp-tile .cap { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .cmp-tile .cap b { color: var(--text); font-weight: 600; }
+  .cmp-tile .cap button { margin-left: auto; padding: 3px 8px; font-size: 10.5px; }
   .compare .hint { margin: 0; font-size: 11px; color: var(--faint); }
 
   /* 细节放大 */
@@ -406,6 +427,16 @@
       <div class="stage">
         <div class="ph" id="cam-ph">正在打开画面…</div>
         <img id="cam-img" alt="摄像头实时画面">
+        <div class="still-layer" id="still-layer">
+          <img id="still-img" alt="用于对比的冻结画面">
+          <div class="still-sel" id="still-sel"></div>
+          <div class="still-bar">
+            <span class="tip" id="still-tip">在这张图上拖一个方框选细节</span>
+            <span class="spacer"></span>
+            <button onclick="captureCompare()">重拍</button>
+            <button onclick="backToLive()">回到实时</button>
+          </div>
+        </div>
       </div>
       <div class="quality-bar">
         <span class="q-label">清晰化</span>
@@ -420,17 +451,16 @@
       </div>
       <div class="compare hide" id="compare-box">
         <div class="compare-head">
-          <b>同帧对比</b><span class="meta" id="compare-meta"></span>
+          <b>同帧对比</b>
+          <span class="meta" id="compare-meta"></span>
+          <span class="busy" id="cmp-busy"><i></i><span id="cmp-busy-text">取图中</span></span>
           <span class="spacer"></span>
-          <button onclick="captureCompare()">重拍</button>
-          <button onclick="closeCompare()">收起</button>
+          <button onclick="zoomCrop(0.5)">更细</button>
+          <button onclick="zoomCrop(2)">更大</button>
+          <button onclick="backToLive()">收起</button>
         </div>
         <div class="compare-grid" id="compare-grid"></div>
-        <div class="compare-sub">
-          <b>细节 1:1</b><span>缩略图上点一下＝移窗口；按住拖方框＝自选范围，框多小就放多大；点细节图看大图</span>
-        </div>
-        <div class="compare-grid crop-grid" id="compare-crops"></div>
-        <p class="hint">对比图只用来挑档位，不写进录像；录像里始终是相机原始画面。</p>
+        <p class="hint">在画面上框选位置，框本地立即响应；细节图要等服务端算完（远程约 1~2 秒）。录像里始终是相机原始画面。</p>
       </div>
       <div class="control-rail">
         <select id="cam-dev" aria-label="摄像头设备"><option value="">— 选择摄像头 —</option></select>
@@ -766,6 +796,7 @@ async function loadDevices() {
 async function startCam(dev) {
   dev = dev || $("cam-dev").value;
   if (!dev) { $("cam-ph").textContent = "先选一个摄像头"; return; }
+  if ($("still-layer").classList.contains("show")) backToLive();
   const r = await postJson("/api/camera/start", {path: dev});
   if (!r.ok) {
     camRunning = false; setFeedMark();
@@ -1072,7 +1103,10 @@ async function postEnhance(cfg) {
   const r = await postJson("/api/camera/enhance", cfg);
   if (!r.ok) { toast(r.error || "设置失败"); return false; }
   renderEnh(r.enhance);
-  if (camRunning) { $("cam-img").src = "/video_feed?t=" + Date.now(); }
+  // 冻结对比时实时流已停，换档位只要下次回到实时再拉，避免把流拉回来抢带宽
+  if (camRunning && !$("still-layer").classList.contains("show")) {
+    $("cam-img").src = "/video_feed?t=" + Date.now();
+  }
   return true;
 }
 
@@ -1095,8 +1129,11 @@ async function applyEnhance() {
 }
 
 // ---------- 同帧对比 ----------
-let cmpData = null;    // 最近一次对比结果
-let shotKey = "off";   // 放大窗当前档位
+// 远程访问有延迟：画面先冻结成本地大图，框选在本地即时生效，只有细节图等服务端。
+let cmpData = null;      // 最近一次对比结果
+let shotKey = "off";     // 放大窗当前档位
+let cropSeq = 0;         // 请求序号，用来丢弃迟到到达的旧响应
+let sel = null;          // 正在拖的选区
 
 function el(tag, text) {
   const node = document.createElement(tag);
@@ -1104,175 +1141,193 @@ function el(tag, text) {
   return node;
 }
 
+function setBusy(on, text) {
+  if (text) $("cmp-busy-text").textContent = text;
+  $("cmp-busy").classList.toggle("show", on);
+  $("compare-grid").classList.toggle("stale", on);
+}
+
+function setMeta(d, ms) {
+  const c = d.crop;
+  $("compare-meta").textContent = d.time + " · 源 " + d.frame.width + "×" + d.frame.height +
+    " · 选区 " + c.size + "px" + (ms ? " · 取图 " + (ms / 1000).toFixed(1) + "s" : "");
+}
+
+// 冻结时停掉实时流，省掉远程带宽；回到实时再拉
+function pauseLive() {
+  const img = $("cam-img");
+  img.src = "data:,";
+  img.classList.remove("show");
+}
+
+function resumeLive() {
+  const img = $("cam-img");
+  if (!camRunning) return;
+  img.src = "/video_feed?t=" + Date.now();
+  img.classList.add("show");
+  $("cam-ph").style.display = "none";
+}
+
 async function captureCompare() {
   if (!camRunning) { toast("先开预览"); return; }
   const btn = $("btn-compare");
   const old = btn.textContent;
   btn.disabled = true; btn.textContent = "取图中…";
+  cropSeq++;                       // 让之前还在路上的取细节请求作废
+  setBusy(true, "取全帧中（远程约 1~2 秒）");
+  const t0 = performance.now();
   try {
     const r = await postJson("/api/camera/compare", {});
     if (!r.ok) { toast(r.error || "拍摄失败"); return; }
-    renderCompare(r, true);
+    cmpData = r;
     $("compare-box").classList.remove("hide");
+    pauseLive();
+    $("still-img").src = r.still;
+    $("still-layer").classList.add("show");
+    drawSel(r.crop);
+    renderTiles(r);
+    setMeta(r, Math.round(performance.now() - t0));
   } finally {
     btn.disabled = false; btn.textContent = old;
+    setBusy(false);
   }
 }
 
-function closeCompare() { $("compare-box").classList.add("hide"); }
-
-function compareMeta(d) {
-  const c = d.crop;
-  return d.time + " · " + d.frame.width + "×" + d.frame.height +
-    " · 细节 " + c.size + "px @ (" + Math.round(c.cx * 100) + "%, " + Math.round(c.cy * 100) + "%)";
+function backToLive() {
+  $("still-layer").classList.remove("show");
+  $("compare-box").classList.add("hide");
+  closeShot();
+  resumeLive();
 }
 
-function renderCompare(d, rebuildThumbs) {
-  cmpData = d;
-  $("compare-meta").textContent = compareMeta(d);
-  if (rebuildThumbs) {
-    const grid = $("compare-grid");
-    grid.innerHTML = "";
-    d.variants.forEach(v => {
-      const cell = el("div", "");
-      cell.className = "cmp-cell";
-      cell.dataset.key = v.key;
-      const img = el("img", "");
-      img.src = v.thumb;
-      img.alt = v.label + "缩略图";
-      img.title = "点一下把细节窗口移到此处；按住拖一个方框，框多小就放多大";
-      img.addEventListener("pointerdown", ev => beginSelect(ev, img));
-      img.addEventListener("pointermove", updateSelect);
-      img.addEventListener("pointerup", endSelect);
-      img.addEventListener("pointercancel", endSelect);
-      const frame = el("div", "");
-      frame.className = "cmp-frame";
-      const box = el("div", "");
-      box.className = "shot-box";
-      frame.append(img, box);
-      const cap = el("div", "");
-      cap.className = "cap";
-      cap.appendChild(el("b", v.label));
-      const use = el("button", "用这档");
-      use.type = "button";
-      use.addEventListener("click", () => setPreset(v.key));
-      cap.appendChild(use);
-      cell.append(frame, cap);
-      grid.appendChild(cell);
-    });
-  }
-  renderCrops(d);
-  markCropBox(d);
-  markCompareCurrent();
+// 冻结帧在 contain 摆放，选区坐标要减掉两侧留白
+function stillGeom() {
+  const img = $("still-img");
+  const r = img.getBoundingClientRect();
+  const nw = img.naturalWidth || 0;
+  const nh = img.naturalHeight || 0;
+  if (!nw || !nh || !r.width || !r.height) return null;
+  const k = Math.min(r.width / nw, r.height / nh);
+  const w = nw * k;
+  const h = nh * k;
+  return {r, w, h, ox: (r.width - w) / 2, oy: (r.height - h) / 2};
 }
 
-function markCropBox(d) {
-  const c = d.crop;
-  document.querySelectorAll("#compare-grid .shot-box").forEach(box => {
-    box.style.left = (c.x / c.width * 100) + "%";
-    box.style.top = (c.y / c.height * 100) + "%";
-    box.style.width = (c.size / c.width * 100) + "%";
-    box.style.height = (c.size / c.height * 100) + "%";
-    box.style.display = c.size >= c.width ? "none" : "block";
-  });
+function drawSel(c) {
+  const g = stillGeom();
+  const box = $("still-sel");
+  if (!g || !c) return;
+  box.style.left = (g.ox + c.x / c.width * g.w) + "px";
+  box.style.top = (g.oy + c.y / c.height * g.h) + "px";
+  box.style.width = (c.size / c.width * g.w) + "px";
+  box.style.height = (c.size / c.height * g.h) + "px";
 }
 
-function renderCrops(d) {
-  const box = $("compare-crops");
-  box.innerHTML = "";
-  d.variants.forEach(v => {
-    const cell = el("div", "");
-    cell.className = "cmp-cell";
-    const img = el("img", "");
-    img.src = v.crop;
-    img.alt = v.label + "细节";
-    img.title = "点开看大图";
-    img.addEventListener("click", () => openShot(v.key));
-    const cap = el("div", "");
-    cap.className = "cap";
-    cap.appendChild(el("b", v.label));
-    cell.append(img, cap);
-    box.appendChild(cell);
-  });
-  if (!$("shot-modal").classList.contains("hide")) showShot(shotKey);
-}
-
-function markCompareCurrent() {
-  document.querySelectorAll("#compare-grid .cmp-cell").forEach(cell => {
-    cell.classList.toggle("on", cell.dataset.key === curPreset);
-  });
-}
-
-// 在缩略图上点一下＝平移细节窗口；按住拖方框＝自选范围并决定放大倍数
-let sel = null;
-
-function pointIn(ev, rect) {
-  return {
-    x: Math.min(rect.width, Math.max(0, ev.clientX - rect.left)),
-    y: Math.min(rect.height, Math.max(0, ev.clientY - rect.top)),
-  };
-}
-
-function beginSelect(ev, img) {
+function beginSelect(ev) {
   if (!cmpData) return;
+  const g = stillGeom();
+  if (!g) return;
   ev.preventDefault();
-  const rect = img.getBoundingClientRect();
-  if (!rect.width) return;
-  const start = pointIn(ev, rect);
-  const box = el("div", "");
-  box.className = "drag-box";
-  box.style.left = start.x + "px";
-  box.style.top = start.y + "px";
-  img.parentElement.appendChild(box);
-  sel = {img, rect, start, box, side: 0, cx: start.x, cy: start.y};
-  if (img.setPointerCapture) img.setPointerCapture(ev.pointerId);
+  sel = {
+    g,
+    sx: Math.min(g.w, Math.max(0, ev.clientX - g.r.left - g.ox)),
+    sy: Math.min(g.h, Math.max(0, ev.clientY - g.r.top - g.oy)),
+    side: 0, left: 0, top: 0,
+  };
+  $("still-sel").classList.add("dragging");
+  if (ev.target.setPointerCapture) ev.target.setPointerCapture(ev.pointerId);
 }
 
 function updateSelect(ev) {
   if (!sel) return;
-  const cur = pointIn(ev, sel.rect);
-  const dx = cur.x - sel.start.x;
-  const dy = cur.y - sel.start.y;
-  // 正方形选区，边长取较大的位移，保证四张细节图等比对照
-  const side = Math.min(Math.max(Math.abs(dx), Math.abs(dy)),
-                        Math.min(sel.rect.width, sel.rect.height));
-  const left = dx < 0 ? sel.start.x - side : sel.start.x;
-  const top = dy < 0 ? sel.start.y - side : sel.start.y;
-  sel.side = side;
-  sel.cx = left + side / 2;
-  sel.cy = top + side / 2;
-  sel.box.style.left = left + "px";
-  sel.box.style.top = top + "px";
-  sel.box.style.width = side + "px";
-  sel.box.style.height = side + "px";
+  const g = sel.g;
+  const x = Math.min(g.w, Math.max(0, ev.clientX - g.r.left - g.ox));
+  const y = Math.min(g.h, Math.max(0, ev.clientY - g.r.top - g.oy));
+  const dx = x - sel.sx;
+  const dy = y - sel.sy;
+  // 正方形选区，边长取较大位移，四张细节图才能等比对照
+  sel.side = Math.min(Math.max(Math.abs(dx), Math.abs(dy)), Math.min(g.w, g.h));
+  sel.left = dx < 0 ? sel.sx - sel.side : sel.sx;
+  sel.top = dy < 0 ? sel.sy - sel.side : sel.sy;
+  const box = $("still-sel");
+  box.style.left = (g.ox + sel.left) + "px";
+  box.style.top = (g.oy + sel.top) + "px";
+  box.style.width = sel.side + "px";
+  box.style.height = sel.side + "px";
 }
 
-async function endSelect(ev) {
+async function endSelect() {
   if (!sel) return;
   const st = sel;
   sel = null;
-  st.box.remove();
-  const frameWidth = cmpData ? cmpData.frame.width : 0;
-  if (!frameWidth) return;
-  if (st.side >= 8) {
-    // 拖框：用框的中心和边长换算成源图像素
-    await requestCrop(st.cx / st.rect.width, st.cy / st.rect.height,
-                      st.side / st.rect.width * frameWidth);
-  } else {
-    // 单击：只平移，保留当前放大倍数
-    await requestCrop(st.start.x / st.rect.width, st.start.y / st.rect.height,
-                      cmpData.crop.size);
+  $("still-sel").classList.remove("dragging");
+  if (!cmpData) return;
+  if (st.side < 10) { drawSel(cmpData.crop); return; }   // 太小的拖动当作误触
+  await requestCrop((st.left + st.side / 2) / st.g.w,
+                    (st.top + st.side / 2) / st.g.h,
+                    st.side / st.g.w * cmpData.frame.width);
+}
+
+async function zoomCrop(factor) {
+  if (!cmpData) return;
+  const c = cmpData.crop;
+  await requestCrop(c.cx, c.cy, c.size * factor);
+}
+
+async function requestCrop(cx, cy, size) {
+  const seq = ++cropSeq;
+  setBusy(true, "取细节中（远程约 1~2 秒）");
+  try {
+    const r = await postJson("/api/camera/compare/crop", {
+      cx: Math.min(1, Math.max(0, cx)),
+      cy: Math.min(1, Math.max(0, cy)),
+      size: Math.round(size),
+    });
+    if (seq !== cropSeq) return;              // 迟到的旧响应直接丢弃
+    if (!r.ok) { toast(r.error || "取细节失败"); return; }
+    cmpData = r;
+    drawSel(r.crop);
+    renderTiles(r);
+    setMeta(r);
+  } finally {
+    if (seq === cropSeq) setBusy(false);
   }
 }
 
-async function requestCrop(cxFrac, cyFrac, sizePx) {
-  const r = await postJson("/api/camera/compare/crop", {
-    cx: Math.min(1, Math.max(0, cxFrac)),
-    cy: Math.min(1, Math.max(0, cyFrac)),
-    size: Math.round(sizePx),
+function renderTiles(d) {
+  const grid = $("compare-grid");
+  grid.innerHTML = "";
+  d.variants.forEach(v => {
+    const tile = el("div", "");
+    tile.className = "cmp-tile";
+    tile.dataset.key = v.key;
+    const img = el("img", "");
+    img.src = v.crop;
+    img.alt = v.label + "细节";
+    img.title = "点开看大图";
+    // 放大显示时用最近邻，纱线边界不被再次插值糊掉
+    img.addEventListener("load", () => {
+      if (img.clientWidth > d.crop.size) img.style.imageRendering = "pixelated";
+    });
+    img.addEventListener("click", () => openShot(v.key));
+    const cap = el("div", "");
+    cap.className = "cap";
+    cap.appendChild(el("b", v.label));
+    const use = el("button", "用这档");
+    use.type = "button";
+    use.addEventListener("click", () => setPreset(v.key));
+    cap.appendChild(use);
+    tile.append(img, cap);
+    grid.appendChild(tile);
   });
-  if (!r.ok) { toast(r.error || "取细节失败"); return; }
-  renderCompare(r, false);
+  markCompareCurrent();
+  if (!$("shot-modal").classList.contains("hide")) showShot(shotKey);
+}
+
+function markCompareCurrent() {
+  document.querySelectorAll("#compare-grid .cmp-tile").forEach(tile => {
+    tile.classList.toggle("on", tile.dataset.key === curPreset);
+  });
 }
 
 function openShot(key) {
@@ -1298,7 +1353,7 @@ function showShot(key) {
   const v = cmpData.variants[idx];
   $("shot-img").src = v.crop;
   $("shot-img").alt = v.label + " 细节";
-  $("shot-note").textContent = v.label + " · 1:1 · " + cmpData.crop.size + "px";
+  $("shot-note").textContent = v.label + " · 选区 " + cmpData.crop.size + "px";
   [...$("shot-tabs").children].forEach((b, i) => b.classList.toggle("on", i === idx));
 }
 
@@ -1329,6 +1384,18 @@ async function applySharpness() {
 }
 
 
+$("still-img").addEventListener("pointerdown", beginSelect);
+$("still-img").addEventListener("pointermove", updateSelect);
+$("still-img").addEventListener("pointerup", endSelect);
+$("still-img").addEventListener("pointercancel", endSelect);
+// 冻结帧是异步加载的，图到位后再画选区；窗口尺寸变化也要跟着重画
+$("still-img").addEventListener("load", () => {
+  if (cmpData && $("still-layer").classList.contains("show")) drawSel(cmpData.crop);
+});
+window.addEventListener("resize", () => {
+  if (cmpData && $("still-layer").classList.contains("show")) drawSel(cmpData.crop);
+});
+
 $("cam-dev").addEventListener("change", async () => {
   const dev = $("cam-dev").value;
   if (dev) await startCam(dev);   // 换镜头直接用新设备重开，后端会先关旧流
@@ -1337,6 +1404,7 @@ document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!$("name-modal").classList.contains("hide")) closeNameModal();
   else if (!$("shot-modal").classList.contains("hide")) closeShot();
+  else if ($("still-layer").classList.contains("show")) backToLive();
 });
 loadProgress(true);
 loadNet();   // 页面一打开就显示当前 IP，不用点按钮
