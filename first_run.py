@@ -337,6 +337,8 @@ def api_camera_snapshot():
 _last_shot = None          # 最近一次对比用的原始帧，移动裁剪位置时复用同一帧
 _last_compare = None       # 最近一次对比结果，只换细节块时保留缩略图
 CROP_DEFAULT = 640
+CROP_MIN = 120         # 框得越小放得越大，下限按源图像素算
+CROP_MAX = 1400
 THUMB_WIDTH = 900
 
 
@@ -347,7 +349,7 @@ def _data_url(jpeg):
 def _crop_at(img, cx, cy, size):
     """按归一化中心裁一块正方形，不缩放，保留原始像素。"""
     height, width = img.shape[:2]
-    size = int(max(160, min(size, height, width)))
+    size = int(max(1, min(size, height, width)))
     left = int(round(cx * width - size / 2.0))
     top = int(round(cy * height - size / 2.0))
     left = max(0, min(width - size, left))
@@ -369,14 +371,14 @@ def _box_of(left, top, size, width, height):
             "cx": round(left / float(width), 4), "cy": round(top / float(height), 4)}
 
 
-def _crop_variants(img, cx, cy):
+def _crop_variants(img, cx, cy, size=CROP_DEFAULT):
     """各档位在同一位置裁 1:1 细节块，返回 (裁剪框, {档位: data URL})。"""
     crops, box = {}, None
     height, width = img.shape[:2]
     for key, meta in ENHANCE_PRESETS.items():
-        patch, left, top, size = _crop_at(enhance_image(img, meta["cfg"]), cx, cy, CROP_DEFAULT)
+        patch, left, top, side = _crop_at(enhance_image(img, meta["cfg"]), cx, cy, size)
         crops[key] = _data_url(encode_jpeg(patch, 92))
-        box = _box_of(left, top, size, width, height)
+        box = _box_of(left, top, side, width, height)
     return box, crops
 
 
@@ -422,7 +424,7 @@ def api_camera_compare():
 
 @app.post("/api/camera/compare/crop")
 def api_camera_compare_crop():
-    """把 1:1 细节窗口移到页面点选的位置，复用上一次的帧与缩略图。"""
+    """把 1:1 细节窗口移到页面框选的位置，复用上一次的帧与缩略图。"""
     global _last_compare
     frame, base = _last_shot, _last_compare
     if frame is None or base is None:
@@ -433,10 +435,15 @@ def api_camera_compare_crop():
         cy = max(0.0, min(1.0, float(payload.get("cy", 0.5))))
     except (TypeError, ValueError):
         cx = cy = 0.5
+    try:
+        size = int(payload.get("size", CROP_DEFAULT))
+    except (TypeError, ValueError):
+        size = CROP_DEFAULT
+    size = max(CROP_MIN, min(CROP_MAX, size))
     img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return jsonify({"ok": False, "error": "取图解码失败"}), 500
-    box, crops = _crop_variants(img, cx, cy)
+    box, crops = _crop_variants(img, cx, cy, size)
     data = dict(base)
     data["crop"] = box
     data["variants"] = [dict(v, crop=crops.get(v["key"], v["crop"])) for v in base["variants"]]
