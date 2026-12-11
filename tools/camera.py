@@ -264,15 +264,21 @@ def mjpg_modes(device):
     return modes
 
 
-def pick_mode(device):
-    """选取面积最大且不超过帧率上限的 MJPG 档位。"""
+def pick_mode(device, target_size=None):
+    """选目标分辨率下不超过帧率上限的最高帧率档位；未指定则沿用默认策略。"""
     modes = mjpg_modes(device)
     if not modes:
         return dict(FALLBACK_MODE)
 
-    fitting = [m for m in modes if m["width"] <= PREFER_SIZE[0]] or modes
-    largest = max(m["width"] * m["height"] for m in fitting)
-    same_size = [m for m in fitting if m["width"] * m["height"] == largest]
+    if target_size is None:
+        fitting = [m for m in modes if m["width"] <= PREFER_SIZE[0]] or modes
+        largest = max(m["width"] * m["height"] for m in fitting)
+        same_size = [m for m in fitting if m["width"] * m["height"] == largest]
+    else:
+        same_size = [m for m in modes
+                     if m["width"] == target_size[0] and m["height"] == target_size[1]]
+        if not same_size:
+            return dict(FALLBACK_MODE)
     usable = [m for m in same_size if m["fps"] <= FPS_CEIL] or same_size
     return max(usable, key=lambda m: m["fps"])
 

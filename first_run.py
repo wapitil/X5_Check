@@ -72,6 +72,10 @@ def api_net_dhcp():
 
 
 # ---------------- 相机（复用 camera.py，独占一把锁） ----------------
+# 网页可选清晰度档位；默认 1080p
+QUALITY_SIZES = {"1080p": (1920, 1080), "2592x1944": (2592, 1944)}
+_quality = "1080p"
+
 _cam_lock = threading.Lock()
 _stream = None
 _device = None
@@ -108,14 +112,14 @@ def restore_auto_exposure(device):
     return None
 
 
-def open_stream(device, fixed_exposure=False):
+def open_stream(device, fixed_exposure=False, target_size=None):
     global _stream, _device
     close_stream()
-    mode = pick_mode(device) if device else dict(FALLBACK_MODE)
+    mode = pick_mode(device, target_size) if device else dict(FALLBACK_MODE)
     stream = RawMjpegStream(device, mode["width"], mode["height"], mode["fps"])
     stream.configure(
         mode["width"], mode["height"], mode["fps"],
-        prepare=None if fixed_exposure else lambda: restore_auto_exposure(device),
+        prepare=None,
     )
     _stream, _device = stream, device
     return stream
@@ -198,7 +202,7 @@ def api_camera_start():
         if _stream is not None and _stream.running and device == _device:
             return jsonify({"ok": True, "device": device, "msg": "预览已开"})
         try:
-            open_stream(device)
+            open_stream(device, target_size=QUALITY_SIZES.get(_quality))
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
             return jsonify({"ok": False, "error": f"打开设备失败: {error}"})
     remember_camera_device(device)
@@ -208,17 +212,38 @@ def api_camera_start():
 @app.post("/api/camera/stop")
 def api_camera_stop():
     with _cam_lock:
-        _stop_recording()  # 预览停了录制也没意义，自动收尾并转码
+        _stop_recording()  # 预览停了录制也没意义，自动收尾
         close_stream()
     return jsonify({"ok": True})
+
+
+@app.post("/api/camera/quality")
+def api_camera_quality():
+    global _quality
+    payload = request.get_json(silent=True) or {}
+    key = str(payload.get("quality") or "")
+    if key not in QUALITY_SIZES:
+        return jsonify({"ok": False, "error": "未知清晰度"}), 400
+    with _cam_lock:
+        if _rec["active"]:
+            return jsonify({"ok": False, "error": "正在录制，请先停止录制再切换清晰度"}), 409
+        target = QUALITY_SIZES[key]
+        if _stream is not None and _device:
+            try:
+                open_stream(_device, target_size=target)
+            except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+                return jsonify({"ok": False, "error": f"切换清晰度失败: {error}"})
+        _quality = key
+    return jsonify({"ok": True, "quality": key, "msg": "清晰度已切换"})
 
 
 @app.get("/api/camera/status")
 def api_camera_status():
     stream = _stream
     if stream is None:
-        return jsonify({"running": False, "device": _device})
-    return jsonify({"running": stream.running, "device": _device, **stream.status()})
+        return jsonify({"running": False, "device": _device, "quality": _quality})
+    return jsonify({"running": stream.running, "device": _device,
+                    "quality": _quality, **stream.status()})
 
 
 @app.post("/api/camera/snapshot")
@@ -269,6 +294,9 @@ _rec = {"active": False, "proc": None, "thread": None, "file": "", "started": 0.
 _transcode_job = {"running": False, "input": "", "output": "", "error": "",
                   "deleted_original": False}
 
+# 录完是否自动转码；关闭时只保留原始录像，需要转码时手动跑 decode.py
+AUTO_TRANSCODE = False
+
 
 def _pick_device():
     """录制/调曝光：预览正在用的相机优先，否则自动取当前扫描到的第一台。"""
@@ -276,6 +304,22 @@ def _pick_device():
         return _device
     devices = scan_devices()
     return devices[0]["path"] if devices else ""
+
+
+def _video_probe_ok(path):
+    """用 ffprobe 确认录制文件可解析（moov 已写入、有有效画面尺寸）。"""
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(path)],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        return False
+    try:
+        w, h = r.stdout.strip().split("x")
+        return int(w) > 0 and int(h) > 0
+    except (ValueError, AttributeError):
+        return False
 
 
 def _start_transcode(input_file):
@@ -333,7 +377,7 @@ def _recording_loop(proc):
 
 
 def _stop_recording():
-    """关掉录制并触发转码。调用方需持有 _cam_lock。"""
+    """关掉录制；是否转码由 AUTO_TRANSCODE 决定。调用方需持有 _cam_lock。"""
     if not _rec["active"]:
         return None
     _rec["active"] = False
@@ -358,13 +402,16 @@ def _stop_recording():
                 proc.wait()
     _rec["proc"] = _rec["thread"] = None
     input_file = _rec["file"]
-    if proc is None or proc.returncode != 0 or not Path(input_file).is_file() or not Path(input_file).stat().st_size:
-        _rec["error"] = "录像封装失败，原件已保留；未开始转码"
+    if (proc is None or proc.returncode != 0
+            or not Path(input_file).is_file() or not Path(input_file).stat().st_size
+            or not _video_probe_ok(input_file)):
+        _rec["error"] = "录像文件不完整，原件已保留"
         log.error("%s: %s (ffmpeg=%s)", _rec["error"], input_file,
                   proc.returncode if proc else "未启动")
         return input_file
     _rec["error"] = ""
-    _start_transcode(input_file)
+    if AUTO_TRANSCODE:
+        _start_transcode(input_file)
     return input_file
 
 
@@ -394,7 +441,7 @@ def api_rec_start():
         cmd = [
             "ffmpeg", "-n", "-loglevel", "error",
             "-f", "mjpeg", "-framerate", f"{stream.fps:g}",
-            "-i", "pipe:0", "-c:v", "copy", "-movflags", "+faststart", str(out),
+            "-i", "pipe:0", "-c:v", "copy", str(out),
         ]
         try:
             proc = subprocess.Popen(
@@ -423,7 +470,7 @@ def api_rec_stop():
         return jsonify({"ok": False, "file": os.path.basename(input_file),
                         "error": _rec["error"]}), 500
     return jsonify({"ok": True, "file": os.path.basename(input_file),
-                    "msg": "录制完成，正在后台转码"})
+                    "msg": "录制完成"})
 
 
 @app.get("/api/rec/status")
@@ -555,6 +602,8 @@ def api_camera_set_controls():
     auto = bool(payload.get("auto"))
     values = payload.get("values") or {}
     with _cam_lock:
+        if _rec["active"]:
+            return jsonify({"ok": False, "error": "正在录制，请先停止录制再调曝光"}), 409
         was_running = _stream is not None
         close_stream()
         if auto:

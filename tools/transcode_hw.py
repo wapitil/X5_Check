@@ -88,7 +88,7 @@ def _worker_chunk(args):
 
 
 def transcode_parallel_hw(
-    input_mp4: str, output_mp4: str, bitrate_kbps: int = 4000, num_workers: int = 4
+    input_mp4: str, output_mp4: str, bitrate_kbps: int = 8000, num_workers: int = 4
 ):
     if not os.path.exists(input_mp4):
         print(f"[错误] 找不到输入文件: {input_mp4}")
@@ -171,7 +171,8 @@ def transcode_parallel_hw(
     if os.path.exists(merged_h264):
         os.remove(merged_h264)
 
-    # 输出帧数须与输入一致。    probe = subprocess.run(
+    # 输出帧数须与输入一致。
+    probe = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
          "-count_frames", "-show_entries", "stream=nb_read_frames",
          "-of", "default=noprint_wrappers=1:nokey=1", output_mp4],
@@ -199,5 +200,5 @@ if __name__ == "__main__":
     if len(sys.argv) < 3:
         print("用法: python3 transcode_hw.py <输入mp4> <输出mp4> [bitrate_kbps]")
         sys.exit(1)
-    bitrate = int(sys.argv[3]) if len(sys.argv) > 3 else 4000
+    bitrate = int(sys.argv[3]) if len(sys.argv) > 3 else 8000
     sys.exit(transcode_parallel_hw(sys.argv[1], sys.argv[2], bitrate_kbps=bitrate))
