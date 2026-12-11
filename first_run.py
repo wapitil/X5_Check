@@ -340,6 +340,7 @@ CROP_DEFAULT = 640
 CROP_MIN = 120         # 框得越小放得越大，下限按源图像素算
 CROP_MAX = 1400
 STILL_WIDTH = 1600     # 冻结帧宽度，供页面在上面框选
+METRIC_WIDTH = 640     # 亮度/清晰度指标的采样宽度
 
 
 def _data_url(jpeg):
@@ -404,6 +405,38 @@ def _compare_payload(frame):
             "still": _data_url(encode_jpeg(_scaled(img, STILL_WIDTH), 85)),
             "crop": box, "variants": variants, "current": dict(_enhance),
             "time": time.strftime("%H:%M:%S")}
+
+
+@app.get("/api/camera/metrics")
+def api_camera_metrics():
+    """装镜头用的实时指标：亮度、过曝/欠曝占比、清晰度、当前曝光与增益。"""
+    stream = _stream
+    if stream is None or not stream.running:
+        return jsonify({"ok": False, "error": "预览未开"}), 409
+    frame = stream.snapshot()
+    if frame is None:
+        return jsonify({"ok": False, "error": "相机还没出图"}), 409
+    gray = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        return jsonify({"ok": False, "error": "解码失败"}), 500
+
+    # 统一缩到固定宽度再算，指标与分辨率无关，代价也低
+    height, width = gray.shape[:2]
+    small = cv2.resize(gray, (METRIC_WIDTH, max(1, int(height * METRIC_WIDTH / float(width)))),
+                       interpolation=cv2.INTER_AREA)
+    stats = stream.status()
+    return jsonify({
+        "ok": True,
+        "width": stats.get("width") or width,
+        "height": stats.get("height") or height,
+        "fps": round(stats.get("received_fps") or 0.0, 1),
+        "brightness": round(float(small.mean()), 1),
+        "over": round(float((small >= 250).mean() * 100), 1),
+        "under": round(float((small <= 5).mean() * 100), 1),
+        "focus": round(float(cv2.Laplacian(small, cv2.CV_64F).var()), 1),
+        "exposure": read_ctrl(_device, "exposure_time_absolute") if _device else None,
+        "gain": read_ctrl(_device, "gain") if _device else None,
+    })
 
 
 @app.post("/api/camera/compare")

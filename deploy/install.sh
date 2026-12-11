@@ -25,6 +25,28 @@ usage() {
     sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
 }
 
+# 把可用地址直接打出来，现场不用再去查 IP
+print_urls() {
+    local ips ip
+    ips=$(
+        ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1
+    )
+    if [ -z "${ips}" ]; then
+        ips=$(hostname -I 2>/dev/null | tr ' ' '\n')
+    fi
+    if [ -z "${ips}" ]; then
+        echo "访问地址：没读到网卡 IP，用 ip addr 查一下再打开 http://<IP>:${PORT}"
+        return
+    fi
+    for ip in ${ips}; do
+        [ "${ip}" = "127.0.0.1" ] && continue
+        case "${ip}" in
+            127.*) continue ;;
+        esac
+        echo "访问地址：http://${ip}:${PORT}"
+    done
+}
+
 for arg in "$@"; do
     case "$arg" in
         --uninstall) ACTION=uninstall ;;
@@ -113,7 +135,8 @@ $SUDO systemctl restart "${SERVICE}"
 
 sleep 1
 if $SUDO systemctl is-active --quiet "${SERVICE}"; then
-    echo "已启动。访问 http://<板子IP>:${PORT}"
+    echo "服务已启动（${SERVICE}，开机自启已打开）"
+    print_urls
     echo "看日志: journalctl -u ${SERVICE} -f"
 else
     echo "服务没起来，看日志: journalctl -u ${SERVICE} -n 50 --no-pager" >&2

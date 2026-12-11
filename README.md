@@ -65,7 +65,7 @@ bash deploy/install.sh --uninstall   # 停用并删除服务（不动仓库和 d
 1. **查依赖**：`python3`、`flask`、`cv2`/`numpy`、`ffmpeg`、`v4l2-ctl`，只列缺的那些。
 2. **补依赖**：走 apt 装 `python3-flask`、`python3-opencv`、`ffmpeg`、`v4l-utils`；如果 apt 源里没有 Python 包，自动退到 `pip --break-system-packages` 装 `opencv-python-headless flask numpy`。装完复检一遍，仍不齐就报错退出，不会留一个起不来的服务。
 3. **写服务**：把 `deploy/x5-check.service` 里的 `__APP_DIR__` 换成本仓库实际路径和端口，写到 `/etc/systemd/system/x5-check.service`。
-4. **启动**：`daemon-reload` + `enable`（开机自启）+ `restart`，最后确认进程在跑。
+4. **启动**：`daemon-reload` + `enable`（开机自启）+ `restart`，最后确认进程在跑，并直接打印可用访问地址（`http://192.168.x.x:8088`），不用再去查 IP。
 
 需要 root，非 root 时脚本自动加 `sudo`（会要密码；没有免密 sudo 就先 `sudo bash deploy/install.sh`）。需要联网装包。
 
@@ -107,6 +107,11 @@ journalctl -u x5-check -b --no-pager | tail -100   # 本次开机以来的日志
 
 **预览与清晰度**
 - 进页面自动开流，右上角显示分辨率、帧率、实际收到的帧率。
+- 左下角常驻三行指标（每 1.2 秒刷新）：
+  - `清晰度`：拉普拉斯方差，**装镜头拧对焦时看这个数，越大越实**；只在实时画面上算，不受软件清晰化影响。
+  - `亮度`：画面平均亮度（0–255），配合下面的过曝/欠曝提示用。
+  - `曝光 / 增益`：当前相机值，改完立刻反映。
+  - 过曝 ≥2% 或欠曝 ≥20% 会在这行标黄，提示调曝光。
 - 清晰度下拉：`2592×1944`（默认）、`1080p`。切换会短暂断流重开。
 
 **曝光 / 增益**

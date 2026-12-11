@@ -162,6 +162,14 @@
   }
   .stage img { width: 100%; height: 100%; object-fit: contain; display: none; }
   .stage img.show { display: block; }
+  .stage .hud {
+    position: absolute; left: 10px; bottom: 10px; display: none; white-space: pre;
+    font-family: var(--mono); font-size: 11px; line-height: 1.6;
+    color: rgba(231, 234, 238, .84); text-shadow: 0 1px 3px rgba(0, 0, 0, .92);
+    pointer-events: none;
+  }
+  .stage .hud.show { display: block; }
+  .stage .hud .warn { color: #f2b24a; }
   .stage .ph {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     color: #59616c; font-family: var(--mono); font-size: 11.5px;
@@ -427,6 +435,7 @@
       <div class="stage">
         <div class="ph" id="cam-ph">正在打开画面…</div>
         <img id="cam-img" alt="摄像头实时画面">
+        <div class="hud" id="hud"></div>
         <div class="still-layer" id="still-layer">
           <img id="still-img" alt="用于对比的冻结画面">
           <div class="still-sel" id="still-sel"></div>
@@ -813,12 +822,29 @@ async function startCam(dev) {
   $("cam-state").textContent = "实时画面";
   if (camTimer) clearInterval(camTimer);
   camTimer = setInterval(async () => {
+    if ($("still-layer").classList.contains("show")) return;   // 冻结时停指标轮询
     let s;
     try { s = await api("/api/camera/status"); } catch (e) { return; }
     $("cam-detail").textContent = s.running
       ? (s.width + "×" + s.height + " @ " + s.fps + "fps · 实时 " + (s.received_fps || 0) + "fps")
       : "";
-  }, 2000);
+    try {
+      const m = await api("/api/camera/metrics");
+      if (m.ok) renderHUD(m);
+    } catch (e) {}
+  }, 1200);
+}
+
+// 画面左下角：装镜头时看对焦（清晰度越大越实）和曝光是否够
+function renderHUD(m) {
+  const warn = [];
+  if (m.over >= 2) warn.push("过曝 " + m.over + "%");
+  if (m.under >= 20) warn.push("欠曝 " + m.under + "%");
+  $("hud").innerHTML =
+    "清晰度 " + m.focus + " · 亮度 " + m.brightness + "\n" +
+    "曝光 " + (m.exposure ?? "—") + " · 增益 " + (m.gain ?? "—") +
+    (warn.length ? ' · <span class="warn">' + warn.join(" · ") + "</span>" : "");
+  $("hud").classList.add("show");
 }
 async function finishCam() {
   const r = await postJson("/api/camera/finish", {});
@@ -1182,6 +1208,7 @@ async function captureCompare() {
     cmpData = r;
     $("compare-box").classList.remove("hide");
     pauseLive();
+    $("hud").classList.remove("show");
     $("still-img").src = r.still;
     $("still-layer").classList.add("show");
     drawSel(r.crop);
