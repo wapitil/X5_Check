@@ -174,7 +174,7 @@
   .control-rail #cam-quality { flex: 0 0 150px; }
   .rail-state { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: auto; }
 
-  /* 清晰化档位条 + 按住看原图 */
+  /* 清晰化档位条 + 同帧对比 */
   .quality-bar {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 10px 12px; border-top: 1px solid var(--line-soft); background: var(--surface);
@@ -192,14 +192,51 @@
     margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--muted);
   }
   .quality-bar .q-state.live { color: var(--live); }
-  .stage .peek {
-    position: absolute; right: 12px; bottom: 12px; display: none;
-    padding: 8px 14px; border-radius: 2px; font-size: 12px;
-    background: rgba(14,16,19,.72); border-color: rgba(231,234,238,.35); color: var(--text);
-    backdrop-filter: blur(3px); user-select: none; touch-action: none;
+  .quality-bar #btn-compare { flex: none; padding: 7px 13px; font-size: 11.5px; }
+
+  .compare {
+    display: grid; gap: 10px; padding: 12px 13px;
+    border-top: 1px solid var(--line-soft); background: var(--surface);
   }
-  .stage .peek.show { display: block; }
-  .stage .peek:active { border-color: var(--live); color: var(--live); }
+  .compare-head { display: flex; align-items: center; gap: 9px; font-size: 11.5px; color: var(--muted); }
+  .compare-head b { color: var(--text); font-weight: 600; }
+  .compare-head .meta { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+  .compare-head .spacer { margin-left: auto; }
+  .compare-head button { padding: 4px 9px; font-size: 11px; }
+  .compare-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .cmp-cell { display: grid; gap: 6px; align-content: start; padding: 6px; border: 1px solid var(--line-soft); background: var(--surface-hi); }
+  .cmp-cell.on { border-color: var(--live); }
+  .cmp-cell img { width: 100%; height: auto; display: block; background: #000; cursor: crosshair; }
+  .cmp-frame { position: relative; line-height: 0; }
+  .cmp-frame .shot-box {
+    position: absolute; pointer-events: none; border: 1px solid var(--live);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .55);
+  }
+  .cmp-cell .cap { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .cmp-cell .cap b { color: var(--text); font-weight: 600; }
+  .cmp-cell .cap button { margin-left: auto; padding: 3px 8px; font-size: 10.5px; }
+  .crop-grid .cmp-cell img { cursor: zoom-in; }
+  .compare-sub { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; color: var(--muted); }
+  .compare-sub b { color: var(--text); font-weight: 600; }
+  .compare-sub span { color: var(--faint); font-size: 11px; }
+  .compare .hint { margin: 0; font-size: 11px; color: var(--faint); }
+
+  /* 细节放大 */
+  .shot-card {
+    width: min(920px, 100%); max-height: 92vh; display: grid; gap: 10px; padding: 14px;
+    background: var(--surface-hi); border: 1px solid var(--line);
+  }
+  .shot-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .shot-tabs button { min-width: 62px; padding: 6px 12px; font-size: 11.5px; border-radius: 2px; }
+  .shot-tabs button.on { border-color: var(--live); color: var(--live); background: rgba(63,214,164,.1); font-weight: 600; }
+  .shot-card img { width: 100%; max-height: 68vh; object-fit: contain; background: #000; }
+  .shot-foot { display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .shot-foot .spacer { margin-left: auto; }
+
+  @media (max-width: 860px) {
+    .compare-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
 
   /* 最近一段：转码状态 + 命名入口 */
   .clip-strip {
@@ -365,7 +402,6 @@
       <div class="stage">
         <div class="ph" id="cam-ph">正在打开画面…</div>
         <img id="cam-img" alt="摄像头实时画面">
-        <button class="peek" id="peek-btn" type="button">按住看原图</button>
       </div>
       <div class="quality-bar">
         <span class="q-label">清晰化</span>
@@ -376,6 +412,21 @@
           <button data-preset="strong" onclick="setPreset('strong')">强</button>
         </div>
         <span class="q-state" id="enh-state">原图</span>
+        <button id="btn-compare" onclick="captureCompare()">拍一张对比</button>
+      </div>
+      <div class="compare hide" id="compare-box">
+        <div class="compare-head">
+          <b>同帧对比</b><span class="meta" id="compare-meta"></span>
+          <span class="spacer"></span>
+          <button onclick="captureCompare()">重拍</button>
+          <button onclick="closeCompare()">收起</button>
+        </div>
+        <div class="compare-grid" id="compare-grid"></div>
+        <div class="compare-sub">
+          <b>细节 1:1</b><span>在缩略图上点一下，四张同时移到该处；点细节图放大看</span>
+        </div>
+        <div class="compare-grid crop-grid" id="compare-crops"></div>
+        <p class="hint">对比图只用来挑档位，不写进录像；录像里始终是相机原始画面。</p>
       </div>
       <div class="control-rail">
         <select id="cam-dev" aria-label="摄像头设备"><option value="">— 选择摄像头 —</option></select>
@@ -409,7 +460,7 @@
     <details class="drawer" id="adv-box">
       <summary>高级设置 <span class="state" id="adv-state">默认</span></summary>
       <div class="drawer-body">
-        <p class="sub">上方档位按钮是快捷预设；这里可细调数值。软件清晰化只作用预览/快照，不写进录像。</p>
+        <p class="sub">三档预设不够用时在这里改数值，改完点“拍一张对比”看 1:1 细节。软件清晰化只作用预览与对比图，不写进录像。</p>
         <div class="kv"><label>降噪</label><input type="number" id="enh-denoise" min="0" max="3" step="0.1" value="0" onchange="applyEnhance()"></div>
         <div class="kv"><label>局部对比</label><input type="number" id="enh-clahe" min="0" max="5" step="0.1" value="0" onchange="applyEnhance()"></div>
         <div class="kv"><label>锐化</label><input type="number" id="enh-sharpen" min="0" max="2" step="0.1" value="0" onchange="applyEnhance()"></div>
@@ -439,6 +490,19 @@
     <div class="action-row">
       <button id="btn-name-cancel" onclick="closeNameModal()">稍后</button>
       <button class="primary" id="btn-rename" onclick="confirmName()">保存名称</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hide" id="shot-modal" role="dialog" aria-modal="true" aria-label="细节放大">
+  <div class="shot-card">
+    <div class="shot-tabs" id="shot-tabs"></div>
+    <img id="shot-img" alt="细节放大">
+    <div class="shot-foot">
+      <span id="shot-note"></span>
+      <span class="spacer"></span>
+      <button onclick="applyShotPreset()">设为预览档位</button>
+      <button onclick="closeShot()">关闭</button>
     </div>
   </div>
 </div>
@@ -497,7 +561,6 @@ function goto(i) {
   if (i === 2) {
     loadDevices();
     loadRecFiles(); pollRecStatus(); loadCtrls(); loadEnhance(); loadSharpness();
-    setupPeek();
   }
 }
 
@@ -947,13 +1010,14 @@ async function saveCtrls() {
 }
 
 // ---------- 清晰化档位 ----------
-const PRESETS = {
+// 默认值与 tools/enhance.py 一致；进页面后由后端返回的 presets 覆盖，保持单一来源。
+let PRESETS = {
   off:    {enabled: false, denoise: 0,   clahe: 0,   sharpen: 0},
   light:  {enabled: true,  denoise: 0.4, clahe: 0.8, sharpen: 0.4},
   medium: {enabled: true,  denoise: 0.6, clahe: 1.6, sharpen: 0.8},
   strong: {enabled: true,  denoise: 0.8, clahe: 2.6, sharpen: 1.3},
 };
-const PRESET_LABEL = {off: "原图", light: "轻度", medium: "中度", strong: "强", custom: "自定义"};
+let PRESET_LABEL = {off: "原图", light: "轻度", medium: "中度", strong: "强", custom: "自定义"};
 let curPreset = "off";
 
 function renderPreset(name) {
@@ -962,10 +1026,10 @@ function renderPreset(name) {
     b.classList.toggle("on", b.dataset.preset === name);
   });
   const st = $("enh-state");
-  st.textContent = name === "off" ? "原图（无处理）" : ("已开启：" + (PRESET_LABEL[name] || "自定义"));
+  st.textContent = name === "off"
+    ? "预览：原图"
+    : ("预览：" + (PRESET_LABEL[name] || "自定义") + " · 帧率可能下降");
   st.classList.toggle("live", name !== "off");
-  // 有处理时露出“按住看原图”按钮
-  $("peek-btn").classList.toggle("show", name !== "off");
   $("adv-state").textContent = name === "off" ? "默认" : (PRESET_LABEL[name] || "自定义");
 }
 
@@ -991,7 +1055,12 @@ function renderEnh(e) {
 async function loadEnhance() {
   try {
     const r = await api("/api/camera/enhance");
-    if (r.ok) renderEnh(r.enhance);
+    if (!r.ok) return;
+    if (r.presets) {
+      Object.keys(PRESETS).forEach(k => { if (r.presets[k]) PRESETS[k] = r.presets[k]; });
+    }
+    if (r.labels) PRESET_LABEL = Object.assign(PRESET_LABEL, r.labels);
+    renderEnh(r.enhance);
   } catch (e) {}
 }
 
@@ -1006,7 +1075,9 @@ async function postEnhance(cfg) {
 async function setPreset(name) {
   const p = PRESETS[name];
   if (!p) return;
-  if (await postEnhance(p)) toast("清晰化：" + PRESET_LABEL[name]);
+  if (!(await postEnhance(p))) return;
+  markCompareCurrent();
+  if (name !== "off") toast("实时预览已切到：" + (PRESET_LABEL[name] || name));
 }
 
 async function applyEnhance() {
@@ -1016,21 +1087,157 @@ async function applyEnhance() {
     clahe: parseFloat($("enh-clahe").value || "0"),
     sharpen: parseFloat($("enh-sharpen").value || "0"),
   });
+  markCompareCurrent();
 }
 
-// 按住看原图：暂时切到未处理画面，松开回到当前档位
-let peekReady = false;
-function setupPeek() {
-  if (peekReady) return;
-  peekReady = true;
-  const btn = $("peek-btn");
-  const img = $("cam-img");
-  const showRaw = () => { if (camRunning) img.src = "/video_feed?raw=1&t=" + Date.now(); };
-  const showProc = () => { if (camRunning) img.src = "/video_feed?t=" + Date.now(); };
-  btn.addEventListener("pointerdown", e => { e.preventDefault(); showRaw(); });
-  btn.addEventListener("pointerup", showProc);
-  btn.addEventListener("pointerleave", showProc);
-  btn.addEventListener("pointercancel", showProc);
+// ---------- 同帧对比 ----------
+let cmpData = null;    // 最近一次对比结果
+let shotKey = "off";   // 放大窗当前档位
+
+function el(tag, text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+async function captureCompare() {
+  if (!camRunning) { toast("先开预览"); return; }
+  const btn = $("btn-compare");
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "取图中…";
+  try {
+    const r = await postJson("/api/camera/compare", {});
+    if (!r.ok) { toast(r.error || "拍摄失败"); return; }
+    renderCompare(r, true);
+    $("compare-box").classList.remove("hide");
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+}
+
+function closeCompare() { $("compare-box").classList.add("hide"); }
+
+function compareMeta(d) {
+  const c = d.crop;
+  return d.time + " · " + d.frame.width + "×" + d.frame.height +
+    " · 细节 " + c.size + "px @ (" + Math.round(c.cx * 100) + "%, " + Math.round(c.cy * 100) + "%)";
+}
+
+function renderCompare(d, rebuildThumbs) {
+  cmpData = d;
+  $("compare-meta").textContent = compareMeta(d);
+  if (rebuildThumbs) {
+    const grid = $("compare-grid");
+    grid.innerHTML = "";
+    d.variants.forEach(v => {
+      const cell = el("div", "");
+      cell.className = "cmp-cell";
+      cell.dataset.key = v.key;
+      const img = el("img", "");
+      img.src = v.thumb;
+      img.alt = v.label + "缩略图";
+      img.title = "点这里把下方细节窗口移到该位置";
+      img.addEventListener("click", ev => moveCrop(ev, img));
+      const frame = el("div", "");
+      frame.className = "cmp-frame";
+      const box = el("div", "");
+      box.className = "shot-box";
+      frame.append(img, box);
+      const cap = el("div", "");
+      cap.className = "cap";
+      cap.appendChild(el("b", v.label));
+      const use = el("button", "用这档");
+      use.type = "button";
+      use.addEventListener("click", () => setPreset(v.key));
+      cap.appendChild(use);
+      cell.append(frame, cap);
+      grid.appendChild(cell);
+    });
+  }
+  renderCrops(d);
+  markCropBox(d);
+  markCompareCurrent();
+}
+
+function markCropBox(d) {
+  const c = d.crop;
+  document.querySelectorAll("#compare-grid .shot-box").forEach(box => {
+    box.style.left = (c.x / c.width * 100) + "%";
+    box.style.top = (c.y / c.height * 100) + "%";
+    box.style.width = (c.size / c.width * 100) + "%";
+    box.style.height = (c.size / c.height * 100) + "%";
+    box.style.display = c.size >= c.width ? "none" : "block";
+  });
+}
+
+function renderCrops(d) {
+  const box = $("compare-crops");
+  box.innerHTML = "";
+  d.variants.forEach(v => {
+    const cell = el("div", "");
+    cell.className = "cmp-cell";
+    const img = el("img", "");
+    img.src = v.crop;
+    img.alt = v.label + "细节";
+    img.title = "点开看大图";
+    img.addEventListener("click", () => openShot(v.key));
+    const cap = el("div", "");
+    cap.className = "cap";
+    cap.appendChild(el("b", v.label));
+    cell.append(img, cap);
+    box.appendChild(cell);
+  });
+  if (!$("shot-modal").classList.contains("hide")) showShot(shotKey);
+}
+
+function markCompareCurrent() {
+  document.querySelectorAll("#compare-grid .cmp-cell").forEach(cell => {
+    cell.classList.toggle("on", cell.dataset.key === curPreset);
+  });
+}
+
+async function moveCrop(ev, img) {
+  if (!cmpData) return;
+  const rect = img.getBoundingClientRect();
+  const cx = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+  const cy = Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height));
+  const r = await postJson("/api/camera/compare/crop", {cx, cy});
+  if (!r.ok) { toast(r.error || "移动失败"); return; }
+  renderCompare(r, false);
+}
+
+function openShot(key) {
+  if (!cmpData) return;
+  shotKey = key;
+  const tabs = $("shot-tabs");
+  tabs.innerHTML = "";
+  cmpData.variants.forEach((v, i) => {
+    const b = el("button", v.label);
+    b.type = "button";
+    b.addEventListener("click", () => showShot(v.key));
+    tabs.appendChild(b);
+  });
+  showShot(key);
+  $("shot-modal").classList.remove("hide");
+}
+
+function showShot(key) {
+  if (!cmpData) return;
+  const idx = cmpData.variants.findIndex(v => v.key === key);
+  if (idx < 0) return;
+  shotKey = key;
+  const v = cmpData.variants[idx];
+  $("shot-img").src = v.crop;
+  $("shot-img").alt = v.label + " 细节";
+  $("shot-note").textContent = v.label + " · 1:1 · " + cmpData.crop.size + "px";
+  [...$("shot-tabs").children].forEach((b, i) => b.classList.toggle("on", i === idx));
+}
+
+function closeShot() { $("shot-modal").classList.add("hide"); }
+
+async function applyShotPreset() {
+  await setPreset(shotKey);
+  closeShot();
 }
 
 // ---------- 相机硬件锐度 ----------
@@ -1058,7 +1265,9 @@ $("cam-dev").addEventListener("change", async () => {
   if (dev) await startCam(dev);   // 换镜头直接用新设备重开，后端会先关旧流
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !$("name-modal").classList.contains("hide")) closeNameModal();
+  if (e.key !== "Escape") return;
+  if (!$("name-modal").classList.contains("hide")) closeNameModal();
+  else if (!$("shot-modal").classList.contains("hide")) closeShot();
 });
 loadProgress(true);
 loadNet();   // 页面一打开就显示当前 IP，不用点按钮

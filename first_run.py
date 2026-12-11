@@ -12,6 +12,8 @@ import threading
 import time
 from pathlib import Path
 
+import cv2
+import numpy as np
 from flask import Flask, Response, jsonify, render_template, request
 
 TOOLS_DIR = Path(__file__).resolve().parent / "tools"
@@ -32,7 +34,14 @@ from tools.camera import (  # noqa: E402
     read_ctrl,
     set_ctrl,
 )
-from tools.enhance import DEFAULTS as ENHANCE_DEFAULTS, clamp_config, enhance_jpeg  # noqa: E402
+from tools.enhance import (  # noqa: E402
+    DEFAULTS as ENHANCE_DEFAULTS,
+    PRESETS as ENHANCE_PRESETS,
+    clamp_config,
+    encode_jpeg,
+    enhance_image,
+    enhance_jpeg,
+)
 from tools.network import IFACE_DEFAULT, NetworkManager, net_state  # noqa: E402
 from tools.progress import (  # noqa: E402
     PROGRESS_FILE, STEPS, load_progress, mark_done, remember_camera_device,
@@ -249,7 +258,13 @@ def api_camera_quality():
 
 @app.get("/api/camera/enhance")
 def api_camera_enhance_get():
-    return jsonify({"ok": True, "enhance": dict(_enhance), "defaults": ENHANCE_DEFAULTS})
+    return jsonify({
+        "ok": True,
+        "enhance": dict(_enhance),
+        "defaults": ENHANCE_DEFAULTS,
+        "presets": {k: v["cfg"] for k, v in ENHANCE_PRESETS.items()},
+        "labels": {k: v["label"] for k, v in ENHANCE_PRESETS.items()},
+    })
 
 
 @app.post("/api/camera/enhance")
@@ -318,9 +333,119 @@ def api_camera_snapshot():
     return jsonify({"ok": True, "image": f"data:image/jpeg;base64,{b64}"})
 
 
+# ---- 同帧对比：抓一帧，按各档位生成缩略图与 1:1 细节图 ----
+_last_shot = None          # 最近一次对比用的原始帧，移动裁剪位置时复用同一帧
+_last_compare = None       # 最近一次对比结果，只换细节块时保留缩略图
+CROP_DEFAULT = 640
+THUMB_WIDTH = 900
+
+
+def _data_url(jpeg):
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
+
+
+def _crop_at(img, cx, cy, size):
+    """按归一化中心裁一块正方形，不缩放，保留原始像素。"""
+    height, width = img.shape[:2]
+    size = int(max(160, min(size, height, width)))
+    left = int(round(cx * width - size / 2.0))
+    top = int(round(cy * height - size / 2.0))
+    left = max(0, min(width - size, left))
+    top = max(0, min(height - size, top))
+    return img[top:top + size, left:left + size], left, top, size
+
+
+def _thumb_of(img, width):
+    height = img.shape[0]
+    if width <= THUMB_WIDTH:
+        return img
+    scale = THUMB_WIDTH / float(width)
+    return cv2.resize(img, (THUMB_WIDTH, int(round(height * scale))),
+                      interpolation=cv2.INTER_AREA)
+
+
+def _box_of(left, top, size, width, height):
+    return {"x": left, "y": top, "size": size, "width": width, "height": height,
+            "cx": round(left / float(width), 4), "cy": round(top / float(height), 4)}
+
+
+def _crop_variants(img, cx, cy):
+    """各档位在同一位置裁 1:1 细节块，返回 (裁剪框, {档位: data URL})。"""
+    crops, box = {}, None
+    height, width = img.shape[:2]
+    for key, meta in ENHANCE_PRESETS.items():
+        patch, left, top, size = _crop_at(enhance_image(img, meta["cfg"]), cx, cy, CROP_DEFAULT)
+        crops[key] = _data_url(encode_jpeg(patch, 92))
+        box = _box_of(left, top, size, width, height)
+    return box, crops
+
+
+def _compare_payload(frame):
+    """同一帧跑各档位，返回缩略图 + 1:1 细节图，供网页并排比较。"""
+    img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+    height, width = img.shape[:2]
+    variants, box = [], None
+    for key, meta in ENHANCE_PRESETS.items():
+        out = enhance_image(img, meta["cfg"])          # 每档只处理一次，缩略与细节都取自它
+        patch, left, top, size = _crop_at(out, 0.5, 0.5, CROP_DEFAULT)
+        box = _box_of(left, top, size, width, height)
+        variants.append({
+            "key": key,
+            "label": meta["label"],
+            "thumb": _data_url(encode_jpeg(_thumb_of(out, width), 82)),
+            "crop": _data_url(encode_jpeg(patch, 92)),
+            "cfg": meta["cfg"],
+        })
+    return {"ok": True, "frame": {"width": width, "height": height},
+            "crop": box, "variants": variants, "current": dict(_enhance),
+            "time": time.strftime("%H:%M:%S")}
+
+
+@app.post("/api/camera/compare")
+def api_camera_compare():
+    """抓一帧做多档位对比；录制中也可用，只读不写相机参数。"""
+    global _last_shot, _last_compare
+    stream = _stream
+    if stream is None or not stream.running:
+        return jsonify({"ok": False, "error": "先开预览"}), 409
+    frame = stream.snapshot()
+    if frame is None:
+        return jsonify({"ok": False, "error": "相机还没出图"}), 409
+    payload = _compare_payload(frame)
+    if payload is None:
+        return jsonify({"ok": False, "error": "取图解码失败"}), 500
+    _last_shot, _last_compare = frame, payload
+    return jsonify(payload)
+
+
+@app.post("/api/camera/compare/crop")
+def api_camera_compare_crop():
+    """把 1:1 细节窗口移到页面点选的位置，复用上一次的帧与缩略图。"""
+    global _last_compare
+    frame, base = _last_shot, _last_compare
+    if frame is None or base is None:
+        return jsonify({"ok": False, "error": "先拍一张对比"}), 409
+    payload = request.get_json(silent=True) or {}
+    try:
+        cx = max(0.0, min(1.0, float(payload.get("cx", 0.5))))
+        cy = max(0.0, min(1.0, float(payload.get("cy", 0.5))))
+    except (TypeError, ValueError):
+        cx = cy = 0.5
+    img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return jsonify({"ok": False, "error": "取图解码失败"}), 500
+    box, crops = _crop_variants(img, cx, cy)
+    data = dict(base)
+    data["crop"] = box
+    data["variants"] = [dict(v, crop=crops.get(v["key"], v["crop"])) for v in base["variants"]]
+    _last_compare = data
+    return jsonify(data)
+
+
 @app.get("/video_feed")
 def video_feed():
-    raw = request.args.get("raw") == "1"   # raw=1：跳过清晰化，供“按住看原图”对比
     def frames():
         sequence = 0
         while True:
@@ -332,8 +457,7 @@ def video_feed():
                 if not stream.running:
                     break
                 continue
-            if not raw:
-                frame = enhance_jpeg(frame, _enhance)
+            frame = enhance_jpeg(frame, _enhance)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                    + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
 

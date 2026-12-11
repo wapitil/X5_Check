@@ -14,6 +14,14 @@ DEFAULTS = {
     "sharpen": 0.0,   # USM 强度，0=关闭；典型 0.3~1.0
 }
 
+# 网页档位按钮与同帧对比共用同一套参数，避免前后端口径不一致
+PRESETS = {
+    "off":    {"label": "原图", "cfg": {"enabled": False, "denoise": 0.0, "clahe": 0.0, "sharpen": 0.0}},
+    "light":  {"label": "轻度", "cfg": {"enabled": True, "denoise": 0.4, "clahe": 0.8, "sharpen": 0.4}},
+    "medium": {"label": "中度", "cfg": {"enabled": True, "denoise": 0.6, "clahe": 1.6, "sharpen": 0.8}},
+    "strong": {"label": "强",   "cfg": {"enabled": True, "denoise": 0.8, "clahe": 2.6, "sharpen": 1.3}},
+}
+
 
 def clamp_config(payload):
     """把网页传入的配置夹进合法范围，返回完整配置字典。"""
@@ -30,19 +38,15 @@ def clamp_config(payload):
     return cfg
 
 
-def enhance_jpeg(frame, cfg):
-    """对单帧 JPEG 字节做清晰化，返回新的 JPEG 字节；不生效时原样返回。"""
-    if not frame or not cfg or not cfg.get("enabled"):
-        return frame
+def enhance_image(img, cfg):
+    """对 BGR 图像做清晰化，返回新图像；未启用或参数全零时返回原图。"""
+    if img is None or not cfg or not cfg.get("enabled"):
+        return img
     denoise = cfg.get("denoise", 0.0)
     clahe = cfg.get("clahe", 0.0)
     sharpen = cfg.get("sharpen", 0.0)
     if denoise <= 0 and clahe <= 0 and sharpen <= 0:
-        return frame
-
-    img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
-        return frame
+        return img
 
     if denoise > 0:
         sigma = denoise * 8.0
@@ -58,5 +62,27 @@ def enhance_jpeg(frame, cfg):
         blur = cv2.GaussianBlur(img, (0, 0), 1.0)
         img = cv2.addWeighted(img, 1.0 + sharpen, blur, -sharpen, 0)
 
-    ok, out = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])
-    return out.tobytes() if ok else frame
+    return img
+
+
+def encode_jpeg(img, quality=92):
+    """把 BGR 图像编码成 JPEG 字节；失败返回 None。"""
+    if img is None:
+        return None
+    ok, out = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return out.tobytes() if ok else None
+
+
+def enhance_jpeg(frame, cfg):
+    """对单帧 JPEG 字节做清晰化，返回新的 JPEG 字节；不生效时原样返回。"""
+    if not frame or not cfg or not cfg.get("enabled"):
+        return frame
+    if cfg.get("denoise", 0.0) <= 0 and cfg.get("clahe", 0.0) <= 0 and cfg.get("sharpen", 0.0) <= 0:
+        return frame
+
+    img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return frame
+
+    out = encode_jpeg(enhance_image(img, cfg))
+    return out if out else frame
