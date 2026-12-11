@@ -133,12 +133,27 @@ $SUDO systemctl daemon-reload
 $SUDO systemctl enable "${SERVICE}" >/dev/null 2>&1
 $SUDO systemctl restart "${SERVICE}"
 
-sleep 1
-if $SUDO systemctl is-active --quiet "${SERVICE}"; then
+# 等它真正跑起来再判断：import cv2 本身要 1~2 秒，期间 is-active 也返回成功；
+# 更要紧的是 Restart=always 下崩溃瞬间的状态是 auto-restart，不能被当成已启动。
+state=""; sub=""
+for _ in $(seq 1 20); do
+    state=$($SUDO systemctl show -p ActiveState --value "${SERVICE}" 2>/dev/null || true)
+    sub=$($SUDO systemctl show -p SubState --value "${SERVICE}" 2>/dev/null || true)
+    if [ "${state}" = "active" ] && [ "${sub}" = "running" ]; then
+        break
+    fi
+    case "${sub}" in
+        auto-restart|failed) break ;;
+    esac
+    sleep 0.5
+done
+
+if [ "${state}" = "active" ] && [ "${sub}" = "running" ]; then
     echo "服务已启动（${SERVICE}，开机自启已打开）"
     print_urls
     echo "看日志: journalctl -u ${SERVICE} -f"
 else
-    echo "服务没起来，看日志: journalctl -u ${SERVICE} -n 50 --no-pager" >&2
+    echo "服务没起来（状态 ${sub:-unknown}），下面是最近的报错：" >&2
+    $SUDO journalctl -u "${SERVICE}" -n 20 --no-pager >&2 || true
     exit 1
 fi

@@ -13,7 +13,8 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PORT=8088
 Environment=PORTAL_HOSTNAME=
 Environment=WIFI_IFACE=wlan0
-ExecStart=/usr/bin/python3 __APP_DIR__/first_run.py --port ${PORT}
+# 端口由上面的 Environment=PORT 提供，first_run.py 会自己读，不在这里拼参数
+ExecStart=/usr/bin/python3 __APP_DIR__/first_run.py
 Restart=always
 RestartSec=3
 # 相机与网络配置需要 root，不做文件系统/设备沙箱
