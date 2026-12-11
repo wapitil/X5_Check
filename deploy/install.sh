@@ -149,7 +149,7 @@ for _ in $(seq 1 20); do
 done
 
 if [ "${state}" = "active" ] && [ "${sub}" = "running" ]; then
-    echo "服务已启动（${SERVICE}，开机自启已打开）"
+    echo "服务已重启并运行中（${SERVICE}，开机自启已打开；当前代码已生效）"
     print_urls
     echo "看日志: journalctl -u ${SERVICE} -f"
 else
