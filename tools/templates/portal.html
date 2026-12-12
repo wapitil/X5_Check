@@ -247,7 +247,7 @@
     width: 8px; height: 8px; border-radius: 50%; background: currentColor;
     animation: blink 1s steps(2, end) infinite;
   }
-  .compare-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .compare-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
   .compare-grid.stale img { opacity: .45; }
   .cmp-tile { display: grid; gap: 5px; }
   .cmp-tile img {
@@ -460,6 +460,7 @@
           <button data-preset="light" onclick="setPreset('light')">轻度</button>
           <button data-preset="medium" onclick="setPreset('medium')">中度</button>
           <button data-preset="strong" onclick="setPreset('strong')">强</button>
+          <button data-preset="mono" onclick="setPreset('mono')">黑白</button>
         </div>
         <span class="q-state" id="enh-state">原图</span>
         <button id="btn-compare" onclick="captureCompare()">拍一张对比</button>
@@ -475,7 +476,7 @@
           <button onclick="backToLive()">收起</button>
         </div>
         <div class="compare-grid" id="compare-grid"></div>
-        <p class="hint">在大图上拖方框＝选范围（框越小放得越大），单击＝把这个窗口平移到该处；下面四张是同一块区域的不同档位。</p>
+        <p class="hint">在大图上拖方框＝选范围（框越小放得越大），单击＝把这个窗口平移到该处；下面五张是同一块区域的不同档位，黑白档只做灰度转换。</p>
       </div>
       <div class="control-rail">
         <select id="cam-dev" aria-label="摄像头设备"><option value="">— 选择摄像头 —</option></select>
@@ -1082,8 +1083,9 @@ let PRESETS = {
   light:  {enabled: true,  denoise: 0.4, clahe: 0.8, sharpen: 0.4},
   medium: {enabled: true,  denoise: 0.6, clahe: 1.6, sharpen: 0.8},
   strong: {enabled: true,  denoise: 0.8, clahe: 2.6, sharpen: 1.3},
+  mono:   {enabled: true,  denoise: 0,   clahe: 0,   sharpen: 0, grayscale: true},
 };
-let PRESET_LABEL = {off: "原图", light: "轻度", medium: "中度", strong: "强", custom: "自定义"};
+let PRESET_LABEL = {off: "原图", light: "轻度", medium: "中度", strong: "强", mono: "黑白", custom: "自定义"};
 let curPreset = "off";
 
 function renderPreset(name) {
@@ -1110,7 +1112,8 @@ function renderEnh(e) {
   } else {
     for (const [k, p] of Object.entries(PRESETS)) {
       if (k === "off") continue;
-      if (Math.abs((e.denoise ?? 0) - p.denoise) < 0.05 &&
+      if (Boolean(e.grayscale) === Boolean(p.grayscale) &&
+          Math.abs((e.denoise ?? 0) - p.denoise) < 0.05 &&
           Math.abs((e.clahe ?? 0) - p.clahe) < 0.05 &&
           Math.abs((e.sharpen ?? 0) - p.sharpen) < 0.05) { match = k; break; }
     }
@@ -1152,6 +1155,7 @@ async function setPreset(name) {
 async function applyEnhance() {
   await postEnhance({
     enabled: true,
+    grayscale: false,
     denoise: parseFloat($("enh-denoise").value || "0"),
     clahe: parseFloat($("enh-clahe").value || "0"),
     sharpen: parseFloat($("enh-sharpen").value || "0"),
@@ -1279,7 +1283,7 @@ function updateSelect(ev) {
   const y = Math.min(g.h, Math.max(0, ev.clientY - g.r.top - g.oy));
   const dx = x - sel.sx;
   const dy = y - sel.sy;
-  // 正方形选区，边长取较大位移，四张细节图才能等比对照
+  // 正方形选区，边长取较大位移，各档细节图才能等比对照
   sel.side = Math.min(Math.max(Math.abs(dx), Math.abs(dy)), Math.min(g.w, g.h));
   sel.left = dx < 0 ? sel.sx - sel.side : sel.sx;
   sel.top = dy < 0 ? sel.sy - sel.side : sel.sy;

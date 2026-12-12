@@ -12,6 +12,7 @@ DEFAULTS = {
     "denoise": 0.0,   # 双边滤波 sigma 系数，0=关闭；典型 1~3
     "clahe": 0.0,     # CLAHE clipLimit，0=关闭；典型 1~3
     "sharpen": 0.0,   # USM 强度，0=关闭；典型 0.3~1.0
+    "grayscale": False,
 }
 
 # 网页档位按钮与同帧对比共用同一套参数，避免前后端口径不一致
@@ -20,6 +21,7 @@ PRESETS = {
     "light":  {"label": "轻度", "cfg": {"enabled": True, "denoise": 0.4, "clahe": 0.8, "sharpen": 0.4}},
     "medium": {"label": "中度", "cfg": {"enabled": True, "denoise": 0.6, "clahe": 1.6, "sharpen": 0.8}},
     "strong": {"label": "强",   "cfg": {"enabled": True, "denoise": 0.8, "clahe": 2.6, "sharpen": 1.3}},
+    "mono":   {"label": "黑白", "cfg": {"enabled": True, "denoise": 0.0, "clahe": 0.0, "sharpen": 0.0, "grayscale": True}},
 }
 
 
@@ -29,6 +31,7 @@ def clamp_config(payload):
     if not isinstance(payload, dict):
         return cfg
     cfg["enabled"] = bool(payload.get("enabled", cfg["enabled"]))
+    cfg["grayscale"] = bool(payload.get("grayscale", cfg["grayscale"]))
     for key, hi in (("denoise", 3.0), ("clahe", 5.0), ("sharpen", 2.0)):
         try:
             val = float(payload.get(key, cfg[key]))
@@ -45,7 +48,7 @@ def enhance_image(img, cfg):
     denoise = cfg.get("denoise", 0.0)
     clahe = cfg.get("clahe", 0.0)
     sharpen = cfg.get("sharpen", 0.0)
-    if denoise <= 0 and clahe <= 0 and sharpen <= 0:
+    if denoise <= 0 and clahe <= 0 and sharpen <= 0 and not cfg.get("grayscale"):
         return img
 
     if denoise > 0:
@@ -62,6 +65,9 @@ def enhance_image(img, cfg):
         blur = cv2.GaussianBlur(img, (0, 0), 1.0)
         img = cv2.addWeighted(img, 1.0 + sharpen, blur, -sharpen, 0)
 
+    if cfg.get("grayscale"):
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
     return img
 
 
@@ -77,7 +83,8 @@ def enhance_jpeg(frame, cfg):
     """对单帧 JPEG 字节做清晰化，返回新的 JPEG 字节；不生效时原样返回。"""
     if not frame or not cfg or not cfg.get("enabled"):
         return frame
-    if cfg.get("denoise", 0.0) <= 0 and cfg.get("clahe", 0.0) <= 0 and cfg.get("sharpen", 0.0) <= 0:
+    if (cfg.get("denoise", 0.0) <= 0 and cfg.get("clahe", 0.0) <= 0
+            and cfg.get("sharpen", 0.0) <= 0 and not cfg.get("grayscale")):
         return frame
 
     img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
