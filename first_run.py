@@ -32,6 +32,7 @@ from tools.camera import (  # noqa: E402
     mjpg_modes,
     pick_mode,
     read_ctrl,
+    run_v4l2,
     set_ctrl,
 )
 from tools.enhance import (  # noqa: E402
@@ -119,22 +120,35 @@ def scan_devices():
 def restore_auto_exposure(device):
     """尝试自动曝光档位，并读取确认。"""
     for value in (3, 0):
-        set_ctrl(device, "auto_exposure", value)
+        try:
+            run_v4l2(device, ["-c", f"auto_exposure={value}"])
+        except (RuntimeError, subprocess.SubprocessError, OSError):
+            continue
         if read_ctrl(device, "auto_exposure") == value:
             return value
     return None
 
 
-def open_stream(device, fixed_exposure=False, target_size=None):
+def open_stream(device, target_size=None, exposure_values=None, auto_exposure=False):
     global _stream, _device
+    if exposure_values is None and not auto_exposure and read_ctrl(device, "auto_exposure") == 1:
+        exposure_values = {name: value for name in EXPOSURE_CTRLS
+                           if (value := read_ctrl(device, name)) is not None}
     close_stream()
     mode = pick_mode(device, target_size) if device else dict(FALLBACK_MODE)
     stream = RawMjpegStream(device, mode["width"], mode["height"], mode["fps"])
 
     def prepare():
-        # 开流前固化白平衡，与生产检测一致；不写曝光，曝光由网页控制
+        # 设置格式后、启动取流前写控制项，避免格式切换重置曝光。
         apply_controls_subset(device, ("white_balance_automatic",
                                        "white_balance_temperature"))
+        if auto_exposure:
+            if restore_auto_exposure(device) is None:
+                raise RuntimeError("无法切换自动曝光")
+        elif exposure_values is not None:
+            run_v4l2(device, ["-c", "auto_exposure=1"])
+            for name, value in exposure_values.items():
+                run_v4l2(device, ["-c", f"{name}={value}"])
 
     stream.configure(
         mode["width"], mode["height"], mode["fps"],
@@ -829,26 +843,41 @@ def api_camera_set_controls():
         return err, code
     auto = bool(payload.get("auto"))
     values = payload.get("values") or {}
+    requested = {}
+    if not auto:
+        try:
+            ranges = ctrl_ranges(device)
+            requested = {name: clamp_ctrl(int(values[name]), ranges.get(name))
+                         for name in EXPOSURE_CTRLS if name in values}
+        except (ValueError, TypeError):
+            return jsonify({"ok": False, "error": "曝光或增益不是有效整数"}), 400
+        if not requested:
+            return jsonify({"ok": False, "error": "没有提供曝光或增益"}), 400
     with _cam_lock:
         if _rec["active"]:
             return jsonify({"ok": False, "error": "正在录制，请先停止录制再调曝光"}), 409
         was_running = _stream is not None
         close_stream()
-        if auto:
-            restore_auto_exposure(device)
-        else:
-            ranges = ctrl_ranges(device)
-            for name in EXPOSURE_CTRLS:
-                if name not in values:
-                    continue
-                set_ctrl(device, name,
-                         clamp_ctrl(int(values[name]), ranges.get(name)))
-        if was_running:
-            try:
-                open_stream(device, fixed_exposure=not auto)
-            except (RuntimeError, subprocess.SubprocessError, OSError) as error:
-                return jsonify({"ok": False, "error": f"重开预览失败: {error}"})
-    current = {name: read_ctrl(device, name) for name in EXPOSURE_CTRLS}
+        try:
+            if was_running:
+                open_stream(device, target_size=QUALITY_SIZES.get(_quality),
+                            exposure_values=requested if not auto else None,
+                            auto_exposure=auto)
+            elif auto:
+                if restore_auto_exposure(device) is None:
+                    raise RuntimeError("无法切换自动曝光")
+            else:
+                run_v4l2(device, ["-c", "auto_exposure=1"])
+                for name, value in requested.items():
+                    run_v4l2(device, ["-c", f"{name}={value}"])
+            mode = read_ctrl(device, "auto_exposure")
+            current = {name: read_ctrl(device, name) for name in EXPOSURE_CTRLS}
+        except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            return jsonify({"ok": False, "error": f"曝光设置失败: {error}"}), 500
+    if (not auto and (mode != 1 or any(current[name] != value
+                 for name, value in requested.items()))) or (auto and mode not in (3, 0)):
+        return jsonify({"ok": False, "error": "相机未保持设置，请检查曝光模式或其他占用相机的进程",
+                        "mode": mode, "current": current}), 409
     return jsonify({"ok": True, "current": current,
                     "msg": "已恢复自动曝光" if auto else "已写入固定曝光"})
 

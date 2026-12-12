@@ -1063,8 +1063,7 @@ async function applyCtrls(auto, silent = false) {
   const r = await postJson("/api/camera/controls", auto ? {auto: true} : {values});
   if (!r.ok) { toast(r.error || "应用失败"); return; }
   $("ctrl-state").textContent = auto ? "已恢复自动" : "已应用固定曝光";
-  if (silent) return;
-  toast(r.msg);
+  if (!silent) toast(r.msg);
   await loadCtrls();
 }
 
