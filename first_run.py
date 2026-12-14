@@ -480,15 +480,19 @@ def api_camera_mesh():
     h, w = view.shape
     if min(h, w) < 576:
         return jsonify(ok=False, error="请在完整设置中选择 2592×1944"), 409
-    zones = []
+    zones, patches = [], []
     for row in range(3):
         y = (2 * row + 1) * h // 6
         for col in range(3):
             x = (2 * col + 1) * w // 6
-            zones.append(_mesh_zone(view[y-96:y+96, x-96:x+96]))
-    # 只传输同一帧的轻量灰度预览，指标始终在缩放之前计算。
-    target = 480 if request.args.get("compact") == "1" else 800
-    jpeg = encode_jpeg(_scaled(view, target), 65)
+            patch = view[y-96:y+96, x-96:x+96]
+            zones.append(_mesh_zone(patch))
+            patches.append(patch)
+    if request.args.get('mode') == 'detail':
+        mosaic = np.vstack([np.hstack(patches[i:i+3]) for i in (0, 3, 6)])
+        jpeg = encode_jpeg(mosaic, 92)
+    else:
+        jpeg = encode_jpeg(_scaled(view, 1280), 85)
     if not jpeg or stream is not _stream or not stream.running:
         return jsonify(ok=False, error="采集状态变化，等待下一帧"), 409
     response = Response(jpeg, mimetype="image/jpeg")
