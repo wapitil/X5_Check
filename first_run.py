@@ -39,6 +39,7 @@ from tools.enhance import (  # noqa: E402
     DEFAULTS as ENHANCE_DEFAULTS,
     PRESETS as ENHANCE_PRESETS,
     clamp_config,
+    crop_jpeg,
     encode_jpeg,
     enhance_image,
     enhance_jpeg,
@@ -342,6 +343,7 @@ def api_camera_snapshot():
     frame = stream.snapshot()
     if frame is None:
         return jsonify({"ok": False, "error": "相机还没出图"})
+    frame = crop_jpeg(frame)
     frame = enhance_jpeg(frame, _enhance)
     b64 = base64.b64encode(frame).decode()
     return jsonify({"ok": True, "image": f"data:image/jpeg;base64,{b64}"})
@@ -512,11 +514,16 @@ def video_feed():
                 if not stream.running:
                     break
                 continue
+            frame = crop_jpeg(frame)
             frame = enhance_jpeg(frame, _enhance)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                    + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
 
-    return Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
+    resp = Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
+    return resp
 
 
 @app.post("/api/camera/finish")

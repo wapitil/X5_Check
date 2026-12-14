@@ -94,8 +94,8 @@ def clamp_ctrl(value, rng):
 # ---------------- 固定参数 ----------------
 DEFAULT_CONTROLS = {
     "auto_exposure": 1,
-    "exposure_time_absolute": 20,  # 100µs/单位
-    "gain": 100,
+    "exposure_time_absolute": 30,  # 100µs/单位
+    "gain": 50,
     "brightness": 0,
     "contrast": 2,
     "saturation": 43,

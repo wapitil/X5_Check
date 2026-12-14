@@ -1,7 +1,7 @@
-"""预览帧软件清晰化：降噪、局部对比度(CLAHE)、USM 锐化。
+"""预览帧裁剪与软件清晰化：ROI 裁剪、降噪、局部对比度(CLAHE)、USM 锐化。
 
 只作用于网页预览与快照的 JPEG 帧；录制链路走原始帧，不经过本模块，
-Anomaly_D 检测链路亦不受影响。开关默认关闭时原样透传帧字节。
+Anomaly_D 检测链路亦不受影响。增强开关默认关闭时原样透传；裁剪始终生效。
 """
 
 import cv2
@@ -77,6 +77,36 @@ def encode_jpeg(img, quality=92):
         return None
     ok, out = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
     return out.tobytes() if ok else None
+
+
+# 预览 ROI：裁掉上下无法利用的过曝光带，只保留中间有效网面。
+# 归一化比例，左右保留全宽；按实际帧尺寸换算，不改相机取流分辨率。
+PREVIEW_ROI = {"top": 0.12, "bottom": 0.86, "left": 0.0, "right": 1.0}
+
+
+def crop_jpeg(frame, roi=None):
+    """按归一化 ROI 裁剪单帧 JPEG，保留原始像素不缩放；不生效时原样返回。
+
+    裁剪只作用于网页预览与快照，始终生效，与清晰度增强开关相互独立。
+    录制与检测链路不走本函数，仍使用完整原始帧。
+    """
+    if not frame:
+        return frame
+    roi = roi if roi is not None else PREVIEW_ROI
+    top, bottom = roi.get("top", 0.0), roi.get("bottom", 1.0)
+    left, right = roi.get("left", 0.0), roi.get("right", 1.0)
+    if top <= 0 and bottom >= 1 and left <= 0 and right >= 1:
+        return frame
+    img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return frame
+    h, w = img.shape[:2]
+    y0, y1 = max(0, int(h * top)), min(h, int(h * bottom))
+    x0, x1 = max(0, int(w * left)), min(w, int(w * right))
+    if y1 <= y0 or x1 <= x0:
+        return frame
+    out = encode_jpeg(img[y0:y1, x0:x1])
+    return out if out else frame
 
 
 def enhance_jpeg(frame, cfg):
