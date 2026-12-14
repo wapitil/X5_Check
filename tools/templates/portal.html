@@ -161,7 +161,13 @@
     background: #000; overflow: hidden;
   }
   .stage img { width: 100%; height: 100%; object-fit: contain; display: none; }
-  .stage img.show { display: block; }
+  #live-view { position: absolute; inset: 0; overflow: hidden; }
+  #live-view:not([hidden]) { display: flex; }
+  #cam-img { width: 100%; height: 100%; object-fit: contain; margin: auto; flex: none; }
+  #live-view.native { cursor: grab; touch-action: none; }
+  #live-view.native:active { cursor: grabbing; }
+  #live-view.native canvas { width: auto; height: auto; }
+  #rec-source.low { color: #f2b24a; }
   .monitor .hud {
     padding: 4px 12px; display: none; white-space: pre-wrap;
     font-family: var(--mono); font-size: 11px; line-height: 1.6;
@@ -443,7 +449,9 @@
       </div>
       <div class="stage">
         <div class="ph" id="cam-ph">正在打开画面…</div>
-        <img id="cam-img" alt="摄像头实时画面">
+        <div id="live-view" hidden>
+          <canvas id="cam-img" aria-label="网面实时画面"></canvas>
+        </div>
         <div class="still-layer" id="still-layer">
           <img id="still-img" alt="用于对比的冻结画面">
           <div class="still-sel" id="still-sel"></div>
@@ -457,10 +465,11 @@
       </div>
       <div class="hud" id="hud"></div>
       <div class="quality-bar">
-        <select id="feed-size" aria-label="预览细节" onchange="if (camRunning && $('cam-img').classList.contains('show')) resumeLive()">
+        <select id="feed-size" aria-label="预览细节" onchange="if (camRunning && !$('still-layer').classList.contains('show')) resumeLive()">
+          <option value="1">高清预览</option>
           <option value="0">低延迟</option>
-          <option value="1">原尺寸细节</option>
         </select>
+        <button id="pixel-view" disabled onclick="setNative(!liveView.classList.contains('native'))">1:1 原像素</button>
         <span class="q-label">清晰化</span>
         <div class="q-presets" id="q-presets">
           <button data-preset="off" onclick="setPreset('off')">原图</button>
@@ -491,6 +500,7 @@
           <option value="2592x1944">2592×1944</option>
           <option value="1080p">1080p</option>
         </select>
+        <span class="rail-state" id="rec-source">录像源待确认</span>
         <button class="record" id="btn-rec" onclick="toggleRec()">开始录制</button>
         <button class="ok" id="btn-cam-finish" onclick="finishCam()" disabled>画面正常，保存</button>
         <span class="rail-state" id="rec-state">—</span>
@@ -572,7 +582,29 @@
 const PORT = {{ port }};
 const HOSTNAME = {{ hostname|tojson }};
 const $ = id => document.getElementById(id);
-const feedUrl = () => `/video_feed?detail=${$("feed-size").value}&t=${Date.now()}`;
+const liveView = $("live-view");
+const canvas = $("cam-img");
+const previewROI = {{ preview_roi|tojson }};
+let liveRequest = null;
+let liveTimer;
+
+function setNative(on) {
+  liveView.classList.toggle("native", on);
+  $("pixel-view").textContent = on ? "恢复适配 · 可拖动" : "1:1 原像素";
+  liveView.scrollLeft = on ? (canvas.width - liveView.clientWidth) / 2 : 0;
+  liveView.scrollTop = on ? (canvas.height - liveView.clientHeight) / 2 : 0;
+}
+liveView.onpointerdown = e => {
+  if (!liveView.classList.contains("native") || !e.isPrimary || e.button !== 0) return;
+  liveView.setPointerCapture(e.pointerId);
+  const x = e.clientX + liveView.scrollLeft, y = e.clientY + liveView.scrollTop;
+  liveView.onpointermove = move => {
+    if (move.pointerId !== e.pointerId) return;
+    liveView.scrollLeft = x - move.clientX;
+    liveView.scrollTop = y - move.clientY;
+  };
+};
+liveView.onlostpointercapture = () => { liveView.onpointermove = null; };
 const meshBox = $("mesh-box");
 meshBox.addEventListener("toggle", () => {
   if (!meshBox.open) {
@@ -629,7 +661,10 @@ async function postJson(url, data) {
 
 function goto(i) {
   current = i;
-  if (i !== 2) meshBox.open = false;
+  if (i !== 2) {
+    meshBox.open = false;
+    pauseLive();
+  }
   $("p0").classList.toggle("hide", i !== 0);
   $("p1").classList.toggle("hide", i !== 1);
   $("p2").classList.toggle("hide", i !== 2);
@@ -664,7 +699,7 @@ async function resetAll() {
   camRunning = false;
   recordingNow = false;
   setFeedMark();
-  $("cam-img").classList.remove("show");
+  pauseLive();
   $("cam-ph").style.display = "flex";
   $("cam-ph").textContent = "尚无画面";
   setFeedMark();
@@ -813,25 +848,37 @@ async function finishCheck() {
 async function changeQuality(key) {
   const r = await postJson("/api/camera/quality", {quality: key});
   if (!r.ok) { toast(r.error || "切换清晰度失败"); await loadQuality(); return; }
-  if (camRunning) $("cam-img").src = feedUrl();
+  await loadQuality();
+  if (camRunning && !$("still-layer").classList.contains("show")) resumeLive();
+}
+
+function lowSource(s) {
+  return s.quality === "1080p" || s.width < 2592 || s.height < 1944;
 }
 
 async function loadQuality() {
+  const label = $("rec-source");
   try {
     const s = await api("/api/camera/status");
     if (s.quality) $("cam-quality").value = s.quality;
-  } catch (e) {}
+    const low = s.running && lowSource(s);
+    label.classList.toggle("low", low);
+    label.textContent = s.running
+      ? `录像源 ${s.width}×${s.height} · 全幅 MJPG${low ? ' · 低档，网丝细节可能不足' : ''}`
+      : "录像源未开启";
+    return s;
+  } catch (e) { label.textContent = "录像源待确认"; }
 }
 
 async function loadDevices() {
-  await loadQuality();
+  const source = await loadQuality();
   const r = await api("/api/camera/devices");
   if (!r.ok) { $("cam-ph").textContent = "读不到摄像头设备"; return; }
   const sel = $("cam-dev");
   sel.innerHTML = '<option value="">— 选择摄像头 —</option>';
   r.devices.forEach(d => sel.appendChild(new Option(d.label, d.path)));
-  // 每次进页面以当前检测结果为准，不沿用旧路径。
-  if (r.devices.length) sel.value = r.devices[0].path;
+  if (source?.running) sel.value = source.device;
+  else if (r.devices.length) sel.value = r.devices[0].path;
   if (sel.value) await startCam(sel.value);   // 进页面自动开，不再有"开预览"按钮
   else $("cam-ph").textContent = "没找到摄像头设备";
 }
@@ -849,16 +896,14 @@ async function startCam(dev) {
   }
   camRunning = true;
   setFeedMark();
-  $("cam-img").src = feedUrl();
-  $("cam-img").classList.add("show");
-  $("cam-ph").style.display = "none";
+  resumeLive();
+  await loadQuality();
   $("btn-cam-finish").disabled = false;
   $("cam-state").textContent = "实时画面";
   if (camTimer) clearInterval(camTimer);
   camTimer = setInterval(async () => {
-    if ($("still-layer").classList.contains("show")) return;   // 冻结时停指标轮询
-    let s;
-    try { s = await api("/api/camera/status"); } catch (e) { return; }
+    const s = await loadQuality();
+    if (!s || $("still-layer").classList.contains("show")) return;
     $("cam-detail").textContent = s.running
       ? (s.width + "×" + s.height + " @ " + s.fps + "fps · 实时 " + (s.received_fps || 0) + "fps")
       : "";
@@ -928,7 +973,13 @@ async function toggleRec() {
     setFeedMark();
     openNameModal(r.file);   // 停止即弹窗
   } else {
-    const r = await postJson("/api/rec/start", {});
+    const s = await loadQuality();
+    if (!s?.running || !s.width || !s.height || s.device !== $("cam-dev").value) {
+      toast("请先确认当前摄像头和录像源分辨率");
+      return;
+    }
+    if (lowSource(s) && !confirm(`当前录像源 ${s.width}×${s.height}，网丝细节可能不足。建议取消并选择 2592×1944。仍要录制吗？`)) return;
+    const r = await postJson("/api/rec/start", {source: [s.device, s.width, s.height]});
     if (!r.ok) { toast("没能开始录制：" + (r.error || "")); return; }
     lastTarget = r.file;
     pendingName = "";
@@ -947,6 +998,7 @@ function pollRecStatus() {
     try { s = await api("/api/rec/status"); } catch (e) { return; }
     const recBtn = $("btn-rec");
     recordingNow = !!s.recording;
+    $("cam-dev").disabled = $("cam-quality").disabled = !!s.active;
     setFeedMark();
     recBtn.textContent = s.active ? "停止录制" : (s.transcode && s.transcode.running ? "转码中" : "开始录制");
     recBtn.disabled = !s.active && !!(s.transcode && s.transcode.running);
@@ -1164,10 +1216,7 @@ async function postEnhance(cfg) {
   const r = await postJson("/api/camera/enhance", cfg);
   if (!r.ok) { toast(r.error || "设置失败"); return false; }
   renderEnh(r.enhance);
-  // 冻结对比时实时流已停，换档位只要下次回到实时再拉，避免把流拉回来抢带宽
-  if (camRunning && !$("still-layer").classList.contains("show")) {
-    $("cam-img").src = feedUrl();
-  }
+  // 下一帧直接使用新配置，保持原像素查看位置。
   return true;
 }
 
@@ -1217,17 +1266,54 @@ function setMeta(d, ms) {
 
 // 冻结时停掉实时流，省掉远程带宽；回到实时再拉
 function pauseLive() {
-  const img = $("cam-img");
-  img.src = "data:,";
-  img.classList.remove("show");
+  clearTimeout(liveTimer);
+  liveRequest?.abort();
+  liveView.hidden = true;
+  $("pixel-view").disabled = true;
+  setNative(false);
 }
 
 function resumeLive() {
-  const img = $("cam-img");
-  if (!camRunning) return;
-  img.src = feedUrl();
-  img.classList.add("show");
-  $("cam-ph").style.display = "none";
+  if (!camRunning || current !== 2) return;
+  pauseLive();
+  liveRequest = new AbortController();
+  drawLatest(liveRequest.signal, $("feed-size").value === "1");
+}
+
+// 画完才请求下一帧；慢链路不排队，切换模式后丢弃旧响应。
+async function drawLatest(signal, full) {
+  const start = performance.now();
+  let delay = 800;
+  let image;
+  try {
+    const r = await fetch(`/video_feed?single=1&detail=${full ? 1 : 0}`, {signal, cache: "no-store"});
+    if (!r.ok) throw new Error();
+    image = await createImageBitmap(await r.blob());
+    if (signal.aborted) return;
+    const x = full ? Math.floor(image.width * previewROI.left) : 0;
+    const y = full ? Math.floor(image.height * previewROI.top) : 0;
+    const w = full ? Math.floor(image.width * previewROI.right) - x : image.width;
+    const h = full ? Math.floor(image.height * previewROI.bottom) - y : image.height;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      setNative(false);
+    }
+    canvas.getContext("2d").drawImage(image, x, y, w, h, 0, 0, w, h);
+    liveView.hidden = false;
+    $("cam-ph").style.display = "none";
+    $("pixel-view").disabled = !full;
+    delay = Math.max(0, (full ? 250 : 125) - (performance.now() - start));
+  } catch (e) {
+    if (signal.aborted) return;
+    liveView.hidden = true;
+    $("pixel-view").disabled = true;
+    $("cam-ph").textContent = "画面中断，正在重连…";
+    $("cam-ph").style.display = "flex";
+  } finally {
+    image?.close();
+  }
+  liveTimer = setTimeout(() => drawLatest(signal, full), delay);
 }
 
 async function captureCompare() {

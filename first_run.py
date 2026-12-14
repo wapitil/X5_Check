@@ -187,7 +187,8 @@ def page_headers(response):
 
 @app.get('/')
 def index():
-    return render_template('portal.html', hostname=HOSTNAME, port=PORT, build=BUILD)
+    return render_template('portal.html', hostname=HOSTNAME, port=PORT, build=BUILD,
+                           preview_roi=PREVIEW_ROI)
 
 
 @app.get('/mesh', strict_slashes=False)
@@ -593,7 +594,8 @@ def api_camera_compare_crop():
 
 @app.get("/video_feed")
 def video_feed():
-    full = request.args.get('detail') == '1'
+    full = request.args.get('detail') != '0'
+    single = request.args.get('single') == '1'
 
     def frames():
         sequence = 0
@@ -602,27 +604,36 @@ def video_feed():
             started = time.monotonic()
             seq, frame = stream.next_frame(sequence)
             if not frame or seq <= sequence:
+                if single:
+                    return
                 continue
             sequence = seq
-            if full:
-                frame = enhance_jpeg(crop_jpeg(frame), _enhance)
-            else:
-                img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+            cfg = _enhance
+            if not full or cfg.get('enabled'):
+                img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
                 if img is None:
                     continue
-                h, w = img.shape[:2]
-                roi = PREVIEW_ROI
-                view = img[int(h * roi['top']):int(h * roi['bottom']),
-                           int(w * roi['left']):int(w * roi['right'])]
-                frame = encode_jpeg(enhance_image(_scaled(view, 800), _enhance), 65)
+                if not full:
+                    h, w = img.shape[:2]
+                    roi = PREVIEW_ROI
+                    img = _scaled(img[int(h * roi['top']):int(h * roi['bottom']),
+                                      int(w * roi['left']):int(w * roi['right'])], 800)
+                frame = encode_jpeg(enhance_image(img, cfg), 97 if full else 65)
             if not frame or stream is not _stream:
                 break
+            if single:
+                yield frame
+                return
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                    + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
             # 限制远程预览带宽，等待后直接取最新帧，不补发中间帧。
             time.sleep(max(0.0, 0.125 - (time.monotonic() - started)))
 
-    resp = Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
+    if single:
+        jpeg = next(frames(), None)
+        resp = Response(jpeg, status=200 if jpeg else 503, mimetype='image/jpeg')
+    else:
+        resp = Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
@@ -775,6 +786,10 @@ def api_rec_start():
         if _transcode_job["running"]:
             return jsonify({"ok": False, "error": "转码中，等转完再录"}), 409
         stream = _stream
+        expected = (request.get_json(silent=True) or {}).get('source')
+        if expected is not None and (not stream or not stream.running or
+                                     expected != [stream.device, stream.width, stream.height]):
+            return jsonify(ok=False, error='录像源已变化，请重新确认后开录'), 409
         if stream is None or not stream.running:
             device = _pick_device()
             if not device:
