@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网面调试 · {{ hostname }}</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#172e35;font:15px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1080px;padding:16px;margin:auto}
+header,.tools,form,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:20px;margin:0}a{color:#10665d}small,footer{font-size:13px;color:#425962}button,input,select{font:inherit;border:1px solid #bbcacc;background:white;color:inherit;padding:7px 12px;border-radius:6px;max-width:100%}button,summary{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{color:white;background:#096c62;border-color:#096c62}select{max-width:min(360px,100%)}.tools{margin:14px 0}#status{margin-left:auto}#summary{background:white;border-left:4px solid #147669;padding:10px 14px;font-weight:600;overflow-wrap:anywhere}#change{font-size:14px;font-weight:400;color:#36535a}
+figure{position:relative;margin:10px 0;background:#dce4e6;overflow:hidden;border-radius:6px}img{display:block;width:100%;height:auto}img:not([src]){aspect-ratio:1.8}#grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}#grid button{position:relative;border-radius:0;border:1px solid #ffffff99;background:transparent;padding:0;display:flex;align-items:start;justify-content:start}#grid button[aria-pressed=true]{outline:3px solid white;outline-offset:-4px}#grid button:focus-visible{outline:3px solid #56b8ff;outline-offset:-4px}#grid span{background:#e2f6ec;color:#11573e;border-left:5px solid #21936a;margin:7px;padding:3px 7px;text-align:left;border-radius:3px;font-size:14px}#grid .weak{background:#fff1cf;color:#704005;border-color:#e1a31b}#grid .bad{background:#ffebe7;color:#962b1c;border-color:#db4836}#grid .low{background:#e6edf2;color:#374751;border-color:#82959e}
+#detail{padding:10px 0;font-size:16px}details{margin-top:14px;border-top:1px solid #ccd7da;padding:12px 0}form{margin-top:10px}input{width:95px}#notice{color:#954124}#legend{margin-top:6px} @media(max-width:650px){main{padding:9px}body{font-size:14px}.tools{gap:6px}button{padding:7px}#grid span{font-size:11px;margin:3px;padding:1px 3px;border-width:3px}#grid .numbers{display:none}#status{margin:0}#detail{font-size:14px}h1{font-size:17px}}
+</style>
+<main>
+<header><h1>网面调试 <small> / {{ hostname }}</small></h1><small id="service">服务已连接 · {{ build }}</small></header>
+<div class="tools"><select id="device" aria-label="相机"></select><button id="start">开启预览</button><button class="primary" disabled id="save">记录基准</button><button id="clear" hidden>清除基准</button><small id="status"></small></div>
+<div id="summary"><div id="verdict">正在读取相机状态…</div><div id="change"></div></div>
+<figure><img id="view" alt=""><div id="grid"></div></figure>
+<footer><span id="uniform">九区亮度均匀度 —</span><span>点选区域查看变化 · 数值越大，周期纹理越明显</span></footer>
+<div id="detail"></div>
+<small id="legend">绿：相对清楚　黄：偏弱　红：明显弱　灰：信号不足。按同方向最强区比较，仅用于调试，不代表验收合格。</small>
+<details><summary>手动曝光与增益</summary><form id="controls"><label>曝光（0.1 ms） <input id="exposure_time_absolute" type="number" required></label><label>增益 <input id="gain" type="number" required></label><button id="apply" disabled>应用</button><small>应用时会短暂重开采集，录像中不可调整。</small></form></details>
+<div id="notice" role="status"></div>
+</main>
+<script>
+const build='{{ build }}';
+let disconnected=false;
+async function checkService(){
+  try{
+    const res=await fetch('/api/version',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+    if(!res.ok)throw new Error();
+    const info=await res.json();
+    if(info.build!==build){location.reload();return}
+    $('service').textContent='服务运行中 · '+build;
+    if(disconnected){disconnected=false;init()}
+  }catch(e){disconnected=true;$('service').textContent='服务未连接，请检查网络或服务状态'}
+  setTimeout(checkService,5000);
+}
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+const $=id=>document.getElementById(id), names=['左上','中上','右上','左中','中心','右中','左下','中下','右下'], axes=['竖丝','横丝','灰度'];
+let base=null, current=null, selected=5, timer, epoch=0, previous=null, stale=0, active='', historyFrames=[];
+async function api(path,body){
+  const opts={cache:'no-store',signal:AbortSignal.timeout(6000)};
+  if(body)Object.assign(opts,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const res=await fetch('/api/camera/'+path,opts), data=await res.json();
+  if(!res.ok||data.ok===false)throw Object.assign(new Error(data.error||'请求失败'),{stopped:data.stopped});
+  return data;
+}
+function blank(text){
+  current=null;historyFrames=[];URL.revokeObjectURL($('view').src);$('view').removeAttribute('src');$('grid').replaceChildren();$('save').disabled=true;
+  $('verdict').textContent=text;$('change').textContent='';$('detail').textContent='';$('uniform').textContent='九区亮度均匀度 —';$('status').textContent='';
+}
+function median(zones){return zones.map((zone,i)=>zone.map((n,j)=>{
+  const values=historyFrames.map(frame=>frame[i][j]).sort((a,b)=>a-b);
+  return values[Math.floor(values.length/2)];
+}))}
+function uniform(zones){const m=zones.map(z=>z[2]);return Math.round(100*Math.min(...m)/Math.max(1,...m))}
+function paint(){
+  if(!current)return;
+  const z=current.zones, peak=[0,1].map(j=>Math.max(...z.map(a=>a[j]))), low=Math.min(...peak)<4;
+  const scores=z.map(([v,h])=>[v/Math.max(1,peak[0]),h/Math.max(1,peak[1])]);
+  let worst=0, min=Infinity;
+  scores.forEach(([v,h],i)=>{
+    const s=Math.min(v,h), axis=v<h?0:1;
+    if(s<min){worst=i;min=s}
+    let b=$('grid').children[i];
+    if(!b){b=document.createElement('button');b.onclick=()=>{selected=i;paint()};$('grid').append(b)}
+    const cls=low?'low':s<.35?'bad':s<.65?'weak':'';
+    const label=low?'待判断':s<.65?axes[axis]+(s<.35?'很弱':'偏弱'):'相对清楚';
+    b.setAttribute('aria-pressed',String(selected===i));
+    b.innerHTML=`<span>${names[i]} · ${label}<div class="numbers">竖 ${z[i][0].toFixed(1)}　横 ${z[i][1].toFixed(1)}</div></span>`;
+  });
+  const direction=scores[worst][0]<scores[worst][1]?0:1;
+  $('verdict').textContent=low?'网纹信号不足，请检查光照、取景和网孔大小':min<.65?`${names[worst]}${axes[direction]}最弱，仅为同向最强区的 ${Math.round(min*100)}%`:'九区横竖网纹相对均衡';
+  $('uniform').textContent=`九区亮度均匀度 ${uniform(z)}%（最暗 / 最亮）`;
+  const a=z[selected], old=base?.zones[selected];
+  $('detail').textContent=names[selected]+'　'+axes.map((name,j)=>name+' '+(old?old[j].toFixed(1)+' → ':'')+a[j].toFixed(1)).join('　');
+  $('change').textContent='';
+  if(base){
+    // 比较相对调制度，避免整体增亮被误判为纹理恢复。
+    const trend=[0,1].map(j=>{
+      if(Math.min(a[2],old[2])<15||Math.max(a[2],old[2])>240)return axes[j]+'亮度超限';
+      const expected=old[j]*a[2]/old[2], diff=a[j]-expected;
+      return axes[j]+(Math.abs(diff)<Math.max(1,expected*.12)?'对比变化小':diff>0?'对比增强':'对比减弱');
+    });
+    $('change').textContent=`对比 ${base.time} 基准 · ${names[selected]}：${low?'信号不足，暂不判断':trend.join('，')} · 均匀度 ${uniform(base.zones)}% → ${uniform(z)}%`;
+  }
+  $('save').disabled=historyFrames.length<3||low;
+}
+function clearBase(){base=null;$('clear').hidden=true;$('save').textContent='记录基准';paint()}
+$('save').onclick=()=>{if(!current)return;base={...current,time:new Date().toLocaleTimeString('zh-CN',{hour12:false})};$('clear').hidden=false;$('save').textContent='重设基准';paint()};
+$('clear').onclick=clearBase;
+let compact=false, pending=null;
+async function poll(token){
+  if(token!==epoch)return;
+  if(document.hidden){timer=setTimeout(()=>poll(token),400);return}
+  const start=performance.now();
+  let interval=150;
+  pending=new AbortController();
+  const controller=pending, timeout=setTimeout(()=>controller.abort(),3000);
+  try{
+    const res=await fetch('/api/camera/mesh?compact='+Number(compact),{cache:'no-store',signal:controller.signal});
+    if(!res.ok){const err=await res.json();throw Object.assign(new Error(err.error),{stopped:err.stopped})}
+    const data=JSON.parse(res.headers.get('X-Mesh'));
+    const image=await res.blob();if(token!==epoch)return;
+    const ms=Math.round(performance.now()-start);
+    if(ms>300)compact=true;
+    else if(ms<100)compact=false;
+    if(data.device!==active){init();return}
+    stale=data.sequence===previous?stale+1:0;previous=data.sequence;
+    if(stale>=3)throw new Error('相机未更新，正在重新取图');
+    if(stale===0){
+      const key=JSON.stringify([data.device,data.size]);
+      if(base&&base.key!==key)clearBase();
+      if(current&&current.key!==key)historyFrames=[];
+      historyFrames.push(data.zones);if(historyFrames.length>3)historyFrames.shift();
+      current={key,zones:median(data.zones)};
+      URL.revokeObjectURL($('view').src);$('view').src=URL.createObjectURL(image);
+      $('status').textContent=data.size.join(' × ')+' · 请求 '+ms+' ms';paint();
+    }
+  }catch(e){
+    if(token!==epoch)return;
+    compact=true;interval=900;
+    blank(e.name==='AbortError'?'网络超时，正在降低预览分辨率':e.message);
+    if(e.stopped){$('start').textContent='开启预览';$('start').disabled=false;$('apply').disabled=true;$('device').disabled=false;return}
+  }finally{clearTimeout(timeout)}
+  timer=setTimeout(()=>poll(token),Math.max(0,interval-(performance.now()-start)));
+}
+async function init(action){
+  const token=++epoch;clearTimeout(timer);pending?.abort();previous=null;stale=0;blank('等待相机画面…');$('notice').textContent='';
+  $('apply').disabled=true;$('start').disabled=true;$('device').disabled=true;
+  try{
+    if(action){try{await action()}catch(e){$('notice').textContent=e.message}}
+    const status=await api('status');
+    if(!status.running){
+      const {devices}=await api('devices');$('device').replaceChildren(...devices.map(d=>new Option(d.name||d.path,d.path)));
+      blank(devices.length?'选择相机，开启预览':'未检测到相机，请连接后重新检测');$('start').textContent=devices.length?'开启预览':'重新检测';$('device').disabled=false;$('start').disabled=false;return;
+    }
+    active=status.device;$('device').replaceChildren(new Option(active,active));$('start').textContent='采集中';poll(token);
+    const data=await api('controls');if(token!==epoch||data.device!==active)return;
+    for(const c of data.controls){const input=$(c.name);if(!input)continue;input.value=c.value??'';input.min=c.min??'';input.max=c.max??'';input.step=c.step||1}
+    $('apply').disabled=false;
+  }catch(e){$('notice').textContent=e.message;$('start').textContent='重新检测';$('start').disabled=false}
+}
+$('start').onclick=()=>{const path=$('device').value;init(path&&$('start').textContent==='开启预览'?()=>api('start',{path}):null)};
+$('controls').onsubmit=e=>{e.preventDefault();const values={exposure_time_absolute:$('exposure_time_absolute').valueAsNumber,gain:$('gain').valueAsNumber};init(()=>api('controls',{auto:false,values}))};
+init();
+checkService();
+</script>
+</html>

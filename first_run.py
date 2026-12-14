@@ -14,7 +14,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, redirect, render_template, request
+from hashlib import sha256
 
 TOOLS_DIR = Path(__file__).resolve().parent / "tools"
 REPO_ROOT = TOOLS_DIR.parent
@@ -39,6 +40,7 @@ from tools.enhance import (  # noqa: E402
     DEFAULTS as ENHANCE_DEFAULTS,
     PRESETS as ENHANCE_PRESETS,
     clamp_config,
+    PREVIEW_ROI,
     crop_jpeg,
     encode_jpeg,
     enhance_image,
@@ -167,9 +169,30 @@ def close_stream():
 
 
 # ---------------- 路由：页面与进度 ----------------
-@app.get("/")
+BUILD = sha256(Path(__file__).read_bytes() + (TOOLS_DIR / 'templates' / 'mesh.html').read_bytes()).hexdigest()[:12]
+
+
+@app.after_request
+def page_headers(response):
+    if request.path in ('/', '/portal', '/portal/', '/api/version', '/api/camera/mesh'):
+        response.headers['Cache-Control'] = 'no-store, max-age=0'
+        response.headers['X-X5-Build'] = BUILD
+    return response
+
+
+@app.get('/')
 def index():
-    return render_template("portal.html", hostname=HOSTNAME, port=PORT)
+    return render_template('mesh.html', hostname=HOSTNAME, build=BUILD)
+
+
+@app.get('/portal', strict_slashes=False)
+def portal():
+    return redirect('/')
+
+
+@app.get('/api/version')
+def version():
+    return jsonify(build=BUILD, pid=os.getpid(), recording=_rec['active'])
 
 
 @app.get("/api/progress")
@@ -423,6 +446,59 @@ def _compare_payload(frame):
             "time": time.strftime("%H:%M:%S")}
 
 
+_MESH_WINDOW = np.outer(np.hanning(192), np.hanning(192)).astype(np.float32)
+_MESH_SCALE = 2.0 / float(_MESH_WINDOW.sum())
+
+
+def _mesh_zone(patch):
+    # 原尺寸加窗频谱：竖丝沿 x 方向重复，横丝沿 y 方向重复。
+    mean = float(patch.mean())
+    signal = (patch.astype(np.float32) - mean) * _MESH_WINDOW
+    spectrum = cv2.dft(signal, flags=cv2.DFT_COMPLEX_OUTPUT)
+    power = np.fft.fftshift(cv2.magnitude(spectrum[:, :, 0], spectrum[:, :, 1]))
+    # 覆盖当前网面约 5–13 像素的周期，允许小角度旋转。
+    vertical = float(power[87:106, 111:135].max()) * _MESH_SCALE
+    horizontal = float(power[111:135, 87:106].max()) * _MESH_SCALE
+    return [round(vertical, 2), round(horizontal, 2), round(mean, 1)]
+
+
+@app.get("/api/camera/mesh")
+def api_camera_mesh():
+    stream = _stream
+    if stream is None or not stream.running:
+        return jsonify(ok=False, error="预览未开", stopped=True), 409
+    sequence, frame = stream.next_frame(timeout=0.3)
+    if not frame:
+        return jsonify(ok=False, error="等待相机出图"), 409
+    gray = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        return jsonify(ok=False, error="相机帧解码失败"), 502
+    height, width = gray.shape
+    roi = PREVIEW_ROI
+    view = gray[int(height * roi['top']):int(height * roi['bottom']),
+                int(width * roi['left']):int(width * roi['right'])]
+    h, w = view.shape
+    if min(h, w) < 576:
+        return jsonify(ok=False, error="请在完整设置中选择 2592×1944"), 409
+    zones = []
+    for row in range(3):
+        y = (2 * row + 1) * h // 6
+        for col in range(3):
+            x = (2 * col + 1) * w // 6
+            zones.append(_mesh_zone(view[y-96:y+96, x-96:x+96]))
+    # 只传输同一帧的轻量灰度预览，指标始终在缩放之前计算。
+    target = 480 if request.args.get("compact") == "1" else 800
+    jpeg = encode_jpeg(_scaled(view, target), 65)
+    if not jpeg or stream is not _stream or not stream.running:
+        return jsonify(ok=False, error="采集状态变化，等待下一帧"), 409
+    response = Response(jpeg, mimetype="image/jpeg")
+    response.headers["X-Mesh"] = json.dumps(dict(
+        device=stream.device, size=[width, height], sequence=sequence, zones=zones
+    ), separators=(",", ":"))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.get("/api/camera/metrics")
 def api_camera_metrics():
     """装镜头用的实时指标：亮度、过曝/欠曝占比、清晰度、当前曝光与增益。"""
@@ -505,19 +581,27 @@ def api_camera_compare_crop():
 def video_feed():
     def frames():
         sequence = 0
-        while True:
-            stream = _stream
-            if stream is None:
-                break
-            sequence, frame = stream.next_frame(sequence)
-            if frame is None:
-                if not stream.running:
-                    break
+        stream = _stream
+        while stream is not None and stream is _stream and stream.running:
+            started = time.monotonic()
+            seq, frame = stream.next_frame(sequence)
+            if not frame or seq <= sequence:
                 continue
-            frame = crop_jpeg(frame)
-            frame = enhance_jpeg(frame, _enhance)
+            sequence = seq
+            img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+            if img is None:
+                continue
+            h, w = img.shape[:2]
+            roi = PREVIEW_ROI
+            view = img[int(h * roi['top']):int(h * roi['bottom']),
+                       int(w * roi['left']):int(w * roi['right'])]
+            frame = encode_jpeg(enhance_image(_scaled(view, 800), _enhance), 65)
+            if not frame or stream is not _stream:
+                break
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                    + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
+            # 限制远程预览带宽，等待后直接取最新帧，不补发中间帧。
+            time.sleep(max(0.0, 0.125 - (time.monotonic() - started)))
 
     resp = Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"

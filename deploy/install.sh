@@ -5,6 +5,12 @@
 #   bash deploy/install.sh --deps-only      # 只补依赖，不碰服务
 #   bash deploy/install.sh --no-deps        # 只装服务，跳过依赖检查
 #   bash deploy/install.sh --uninstall      # 停用并删除服务
+#   bash deploy/install.sh --status         # 查看服务、版本和端口
+#   bash deploy/install.sh --stop           # 本次关闭，保留开机自启设置
+#   bash deploy/install.sh --disable        # 关闭并取消开机自启
+#   bash deploy/install.sh --start          # 启动已安装服务
+#   bash deploy/install.sh --restart        # 重启并加载本地代码
+#   bash deploy/install.sh --update         # 快进同步 main 后重启已安装服务
 set -euo pipefail
 
 SERVICE=x5-check
@@ -22,7 +28,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 usage() {
-    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # 把可用地址直接打出来，现场不用再去查 IP
@@ -49,7 +55,9 @@ print_urls() {
 
 for arg in "$@"; do
     case "$arg" in
-        --uninstall) ACTION=uninstall ;;
+        --uninstall|--status|--stop|--disable|--start|--restart|--update)
+            [ -z "$ACTION" ] || { echo '一次只能执行一个服务操作' >&2; exit 2; }
+            ACTION=${arg#--} ;;
         --no-deps)   SKIP_DEPS=1 ;;
         --deps-only) DEPS_ONLY=1 ;;
         -h|--help)   usage; exit 0 ;;
@@ -57,12 +65,88 @@ for arg in "$@"; do
     esac
 done
 
-if [ "${ACTION}" = "uninstall" ]; then
-    $SUDO systemctl disable --now "${SERVICE}" 2>/dev/null || true
-    $SUDO rm -f "${UNIT}"
-    $SUDO systemctl daemon-reload
-    echo "已卸载 ${SERVICE}（仓库文件、data/ 与 video/ 未删除）"
-    exit 0
+prop() { systemctl show "$SERVICE" -p "$1" --value; }
+local_build() {
+    cat "$APP_DIR/first_run.py" "$APP_DIR/tools/templates/mesh.html" | sha256sum | cut -c1-12
+}
+probe() {
+    "$PY" - "$PORT" <<'PY'
+import http.client, json, sys
+try:
+    conn = http.client.HTTPConnection('127.0.0.1', int(sys.argv[1]), timeout=0.8)
+    conn.request('GET', '/api/version')
+    info = json.loads(conn.getresponse().read(2048))
+    print(info['pid'], info['build'], int(info['recording']))
+except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+    sys.exit(1)
+PY
+}
+hints() {
+    echo '查状态：bash deploy/install.sh --status'
+    echo '本次关闭：bash deploy/install.sh --stop（不改变开机自启）'
+    echo '关闭并取消自启：bash deploy/install.sh --disable'
+    echo '同步代码并重启：bash deploy/install.sh --update'
+}
+report() {
+    local state enabled pid live
+    state=$(prop ActiveState); enabled=$(prop UnitFileState); pid=$(prop MainPID)
+    echo "${SERVICE}：${state} | PID ${pid:-0} | 自启 ${enabled:-未安装} | 本地版本 $(local_build)"
+    sockets=$(ss -H -ltnp "sport = :$PORT") || { echo '无法确认端口状态' >&2; return 1; }
+    if [ -z "$sockets" ]; then
+        echo "端口 $PORT 未监听，网页未运行"
+    elif live=$(probe); then
+        echo "端口 $PORT 正在运行：PID / 版本 / 录像标志 = $live"
+        [ "${live%% *}" = "$pid" ] || echo '提示：当前网页不是此系统服务启动的，手动启动请回原终端按 Ctrl+C。'
+        [ "${live% *}" = "${live%% *} $(local_build)" ] || echo '运行版本不同，请重启加载新代码。'
+    else
+        echo "端口 $PORT 仍被占用，未确认是新版 X5_Check：$sockets"
+    fi
+}
+ready() {
+    local build pid live
+    build=$(local_build)
+    for _ in {1..20}; do
+        pid=$(prop MainPID)
+        if [ "$(prop ActiveState)" = active ] && [ "$pid" != 0 ] && live=$(probe) && [ "${live% *}" = "$pid $build" ]; then
+            echo '网页已就绪。脚本退出、关闭终端或浏览器均不会停止后台服务。'
+            report; print_urls; hints; return 0
+        fi
+        sleep 0.5
+    done
+    echo '未确认新版网页就绪，请检查端口冲突和日志。' >&2
+    report; hints
+    $SUDO journalctl -u "$SERVICE" -n 15 --no-pager >&2 || true
+    return 1
+}
+if [ -n "$ACTION" ]; then
+    if [ "$SKIP_DEPS" = 1 ] || [ "$DEPS_ONLY" = 1 ]; then echo '服务操作不能混用依赖参数' >&2; exit 2; fi
+    configured=$(prop Environment)
+    if [[ " $configured " =~ [[:space:]]PORT=([0-9]+)[[:space:]] ]]; then PORT=${BASH_REMATCH[1]}; fi
+    if [ "$ACTION" = status ]; then report; hints; exit 0; fi
+    if [ "$(prop LoadState)" = not-found ]; then
+        echo '系统服务未安装。安装：bash deploy/install.sh'; report; exit 1
+    fi
+    if [ "$(prop WorkingDirectory)" != "$APP_DIR" ]; then echo '服务目录不同，请在已安装的仓库中操作。' >&2; exit 1; fi
+    case "$ACTION" in
+        stop|disable|uninstall)
+            if [ "$ACTION" = stop ]; then $SUDO systemctl stop "$SERVICE"; else $SUDO systemctl disable --now "$SERVICE"; fi
+            if [ "$ACTION" = uninstall ]; then
+                $SUDO rm -f "$UNIT"
+                $SUDO systemctl daemon-reload
+                echo '已卸载服务，保留代码、data/ 和 video/'
+            fi
+            report
+            if [ -n "$sockets" ]; then echo '端口尚未释放，未终止其他进程。' >&2; exit 1; fi
+            echo '已确认网页端口关闭。'; exit 0 ;;
+        update)
+            [ "$(git -C "$APP_DIR" branch --show-current)" = main ] || { echo '仅允许更新 main'; exit 1; }
+            git -C "$APP_DIR" diff --quiet HEAD -- || { echo '存在未提交的代码修改，已取消更新'; exit 1; }
+            git -C "$APP_DIR" fetch origin main
+            git -C "$APP_DIR" merge --ff-only FETCH_HEAD
+            [ "$(git -C "$APP_DIR" rev-parse HEAD)" = "$(git -C "$APP_DIR" rev-parse FETCH_HEAD)" ] || { echo '本地领先远端，未重启'; exit 1; }
+            exec bash "$APP_DIR/deploy/install.sh" --restart ;;
+        start|restart) $SUDO systemctl "$ACTION" "$SERVICE"; ready; exit 0 ;;
+    esac
 fi
 
 # ---------- 依赖 ----------
@@ -145,27 +229,4 @@ $SUDO systemctl daemon-reload
 $SUDO systemctl enable "${SERVICE}" >/dev/null 2>&1
 $SUDO systemctl restart "${SERVICE}"
 
-# 等它真正跑起来再判断：import cv2 本身要 1~2 秒，期间 is-active 也返回成功；
-# 更要紧的是 Restart=always 下崩溃瞬间的状态是 auto-restart，不能被当成已启动。
-state=""; sub=""
-for _ in $(seq 1 20); do
-    state=$($SUDO systemctl show -p ActiveState --value "${SERVICE}" 2>/dev/null || true)
-    sub=$($SUDO systemctl show -p SubState --value "${SERVICE}" 2>/dev/null || true)
-    if [ "${state}" = "active" ] && [ "${sub}" = "running" ]; then
-        break
-    fi
-    case "${sub}" in
-        auto-restart|failed) break ;;
-    esac
-    sleep 0.5
-done
-
-if [ "${state}" = "active" ] && [ "${sub}" = "running" ]; then
-    echo "服务已重启并运行中（${SERVICE}，开机自启已打开；当前代码已生效）"
-    print_urls
-    echo "看日志: journalctl -u ${SERVICE} -f"
-else
-    echo "服务没起来（状态 ${sub:-unknown}），下面是最近的报错：" >&2
-    $SUDO journalctl -u "${SERVICE}" -n 20 --no-pager >&2 || true
-    exit 1
-fi
+ready
