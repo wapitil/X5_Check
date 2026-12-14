@@ -6,11 +6,9 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#172e35;font:15px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1080px;padding:16px;margin:auto}
 header,.tools,form,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:20px;margin:0}a{color:#10665d}small,footer{font-size:13px;color:#425962}button,input,select{font:inherit;border:1px solid #bbcacc;background:white;color:inherit;padding:7px 12px;border-radius:6px;max-width:100%}button,summary{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{color:white;background:#096c62;border-color:#096c62}select{max-width:min(360px,100%)}.tools{margin:14px 0}#status{margin-left:auto}#summary{background:white;border-left:4px solid #147669;padding:10px 14px;font-weight:600;overflow-wrap:anywhere}#change{font-size:14px;font-weight:400;color:#36535a}
-figure{position:relative;margin:10px 0;background:#dce4e6;overflow:hidden;border-radius:6px}img{display:block;width:100%;height:auto}img:not([src]){aspect-ratio:1.8}#grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}#grid button{position:relative;border-radius:0;border:1px solid #ffffff99;background:transparent;padding:0;display:flex;align-items:start;justify-content:start}#grid button[aria-pressed=true]{outline:3px solid white;outline-offset:-4px}#grid button:focus-visible{outline:3px solid #56b8ff;outline-offset:-4px}#grid span{background:#e2f6ec;color:#11573e;border-left:5px solid #21936a;margin:7px;padding:3px 7px;text-align:left;border-radius:3px;font-size:14px}#grid .weak{background:#fff1cf;color:#704005;border-color:#e1a31b}#grid .bad{background:#ffebe7;color:#962b1c;border-color:#db4836}#grid .low{background:#e6edf2;color:#374751;border-color:#82959e}
-#detail{padding:10px 0;font-size:16px}details{margin-top:14px;border-top:1px solid #ccd7da;padding:12px 0}form{margin-top:10px}input{width:95px}#notice{color:#954124}#legend{margin-top:6px} @media(max-width:650px){main{padding:9px}body{font-size:14px}.tools{gap:6px}button{padding:7px}#grid span{font-size:11px;margin:3px;padding:1px 3px;border-width:3px}#grid .numbers{display:none}#status{margin:0}#detail{font-size:14px}h1{font-size:17px}}
-figure{max-width:720px;margin:10px auto}figure.wide{max-width:none}figure:not(.wide) img:not([src]){aspect-ratio:1}
-#grid button{appearance:none;background:transparent}#grid button:after{content:'';margin:6px;border-radius:50%;width:10px;height:10px;background:#48da95;border:1px solid white}#grid button.weak:after{background:#ffbf40}#grid button.bad:after{background:#fd493d}#grid button.low:after{background:#93a1a8}
-#grid button[aria-pressed=true]{outline:2px solid #65efdb;outline-offset:-3px}figure.wide #grid button{border:0;outline:none}figure.wide button:after{display:none}
+figure{max-width:576px;margin:10px auto}figure.wide{max-width:none}img{display:block;width:100%;height:auto}img:not([src]){aspect-ratio:1.8}figure:not(.wide) img:not([src]){aspect-ratio:1}
+#zones{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:10px auto;max-width:720px}#zones button[aria-pressed=true]{border-color:currentColor;font-weight:bold}
+#detail{padding:10px 0;font-size:16px}details{margin-top:14px;border-top:1px solid #ccd7da;padding:12px 0}form{margin-top:10px}input{width:95px}#notice{color:#954124}#legend{margin-top:6px} @media(max-width:650px){main{padding:9px}body{font-size:14px}.tools{gap:6px}button{padding:7px}#zones button{padding:5px 2px;font-size:12px}#status{margin:0}#detail{font-size:14px}h1{font-size:17px}}
 #mode{display:flex;justify-content:center;gap:8px;margin-top:10px}#mode button[aria-pressed=true]{background:#096c62;color:white}
 </style>
 <main>
@@ -18,10 +16,11 @@ figure{max-width:720px;margin:10px auto}figure.wide{max-width:none}figure:not(.w
 <div class="tools"><select id="device" aria-label="相机"></select><button id="start">开启预览</button><button class="primary" disabled id="save">记录基准</button><button id="clear" hidden>清除基准</button><small id="status"></small></div>
 <div id="summary"><div id="verdict">正在读取相机状态…</div><div id="change"></div></div>
 <div id="mode"><button id="detailMode" aria-pressed="true">九区原像素局部</button><button id="wideMode" aria-pressed="false">完整网面</button></div>
-<figure><img id="view" alt=""><div id="grid"></div></figure>
+<figure><img id="view" alt="网面诊断画面"></figure>
+<div id="zones" role="group" aria-label="分区选择"></div>
 <footer><span id="uniform">九区亮度均匀度 —</span><span>点选区域查看变化 · 数值越大，周期纹理越明显</span></footer>
 <div id="detail"></div>
-<small id="legend">绿：相对清楚　黄：偏弱　红：明显弱　灰：信号不足。按同方向最强区比较，仅用于调试，不代表验收合格。</small>
+<small id="legend">待判断表示信号不足。按同方向最强区比较，仅用于调试，不代表验收合格。</small>
 <details><summary>手动曝光与增益</summary><form id="controls"><label>曝光（0.1 ms） <input id="exposure_time_absolute" type="number" required></label><label>增益 <input id="gain" type="number" required></label><button id="apply" disabled>应用</button><small>应用时会短暂重开采集，录像中不可调整。</small></form></details>
 <div id="notice" role="status"></div>
 </main>
@@ -50,7 +49,7 @@ async function api(path,body){
   return data;
 }
 function blank(text){
-  current=null;historyFrames=[];URL.revokeObjectURL($('view').src);$('view').removeAttribute('src');$('grid').replaceChildren();$('save').disabled=true;
+  current=null;historyFrames=[];URL.revokeObjectURL($('view').src);$('view').removeAttribute('src');$('zones').replaceChildren();$('save').disabled=true;
   $('verdict').textContent=text;$('change').textContent='';$('detail').textContent='';$('uniform').textContent='九区亮度均匀度 —';$('status').textContent='';
 }
 function median(zones){return zones.map((zone,i)=>zone.map((n,j)=>{
@@ -66,13 +65,11 @@ function paint(){
   scores.forEach(([v,h],i)=>{
     const s=Math.min(v,h), axis=v<h?0:1;
     if(s<min){worst=i;min=s}
-    let b=$('grid').children[i];
-    if(!b){b=document.createElement('button');b.onclick=()=>{selected=i;paint()};$('grid').append(b)}
-    const cls=low?'low':s<.35?'bad':s<.65?'weak':'';
+    let b=$('zones').children[i];
+    if(!b){b=document.createElement('button');b.onclick=()=>{selected=i;paint()};$('zones').append(b)}
     const label=low?'待判断':s<.65?axes[axis]+(s<.35?'很弱':'偏弱'):'相对清楚';
     b.setAttribute('aria-pressed',String(selected===i));
-    b.className=cls;
-    b.setAttribute('aria-label',names[i]+' · '+label);
+    b.textContent=names[i]+' · '+label;
   });
   const direction=scores[worst][0]<scores[worst][1]?0:1;
   $('verdict').textContent=low?'网纹信号不足，请检查光照、取景和网孔大小':min<.65?`${names[worst]}${axes[direction]}最弱，仅为同向最强区的 ${Math.round(min*100)}%`:'九区横竖网纹相对均衡';
@@ -91,8 +88,16 @@ function paint(){
   }
   $('save').disabled=historyFrames.length<3||low;
 }
-function clearBase(){base=null;$('clear').hidden=true;$('save').textContent='记录基准';paint()}
-$('save').onclick=()=>{if(!current)return;base={...current,time:new Date().toLocaleTimeString('zh-CN',{hour12:false})};$('clear').hidden=false;$('save').textContent='重设基准';paint()};
+// 同源详情卸载后，基准仍保留在当前门户页内。
+const owner=window.frameElement?.parentElement || document.body;
+function setBase(value){
+  base=value;
+  owner.dataset.meshBaseline=JSON.stringify(value);
+  $('clear').hidden=!base;$('save').textContent=base?'重设基准':'记录基准';paint();
+}
+setBase(JSON.parse(owner.dataset.meshBaseline || 'null'));
+function clearBase(){setBase(null)}
+$('save').onclick=()=>{if(current)setBase({...current,time:new Date().toLocaleTimeString('zh-CN',{hour12:false})})};
 $('clear').onclick=clearBase;
 function deadline(ms){
   const controller=new AbortController();

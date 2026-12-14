@@ -67,7 +67,7 @@ done
 
 prop() { systemctl show "$SERVICE" -p "$1" --value; }
 local_build() {
-    cat "$APP_DIR/first_run.py" "$APP_DIR/tools/templates/mesh.html" | sha256sum | cut -c1-12
+    cat "$APP_DIR/first_run.py" "$APP_DIR/tools/templates/portal.html" "$APP_DIR/tools/templates/mesh.html" | sha256sum | cut -c1-12
 }
 probe() {
     "$PY" - "$PORT" <<'PY'

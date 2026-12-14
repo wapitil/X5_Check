@@ -169,12 +169,17 @@ def close_stream():
 
 
 # ---------------- 路由：页面与进度 ----------------
-BUILD = sha256(Path(__file__).read_bytes() + (TOOLS_DIR / 'templates' / 'mesh.html').read_bytes()).hexdigest()[:12]
+BUILD = sha256(
+    Path(__file__).read_bytes()
+    + (TOOLS_DIR / 'templates' / 'portal.html').read_bytes()
+    + (TOOLS_DIR / 'templates' / 'mesh.html').read_bytes()
+).hexdigest()[:12]
 
 
 @app.after_request
 def page_headers(response):
-    if request.path in ('/', '/portal', '/portal/', '/api/version', '/api/camera/mesh'):
+    if request.path in ('/', '/portal', '/portal/', '/mesh', '/mesh/', '/api/version',
+                        '/api/progress', '/api/camera/status', '/api/camera/mesh'):
         response.headers['Cache-Control'] = 'no-store, max-age=0'
         response.headers['X-X5-Build'] = BUILD
     return response
@@ -182,6 +187,11 @@ def page_headers(response):
 
 @app.get('/')
 def index():
+    return render_template('portal.html', hostname=HOSTNAME, port=PORT, build=BUILD)
+
+
+@app.get('/mesh', strict_slashes=False)
+def mesh():
     return render_template('mesh.html', hostname=HOSTNAME, build=BUILD)
 
 
@@ -583,6 +593,8 @@ def api_camera_compare_crop():
 
 @app.get("/video_feed")
 def video_feed():
+    full = request.args.get('detail') == '1'
+
     def frames():
         sequence = 0
         stream = _stream
@@ -592,14 +604,17 @@ def video_feed():
             if not frame or seq <= sequence:
                 continue
             sequence = seq
-            img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
-            if img is None:
-                continue
-            h, w = img.shape[:2]
-            roi = PREVIEW_ROI
-            view = img[int(h * roi['top']):int(h * roi['bottom']),
-                       int(w * roi['left']):int(w * roi['right'])]
-            frame = encode_jpeg(enhance_image(_scaled(view, 800), _enhance), 65)
+            if full:
+                frame = enhance_jpeg(crop_jpeg(frame), _enhance)
+            else:
+                img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+                if img is None:
+                    continue
+                h, w = img.shape[:2]
+                roi = PREVIEW_ROI
+                view = img[int(h * roi['top']):int(h * roi['bottom']),
+                           int(w * roi['left']):int(w * roi['right'])]
+                frame = encode_jpeg(enhance_image(_scaled(view, 800), _enhance), 65)
             if not frame or stream is not _stream:
                 break
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
