@@ -1,0 +1,17 @@
+[Unit]
+Description=X5 首次开机硬件自检
+After=local-fs.target
+ConditionPathExists=!/var/lib/x5-check/completed
+Before=x5-check.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=__APP_DIR__
+ExecStartPre=/bin/sleep 4
+ExecStart=/usr/bin/python3 -u __APP_DIR__/tools/selfcheck.py
+TimeoutStartSec=135
+TimeoutStopSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
