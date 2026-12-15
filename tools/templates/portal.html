@@ -795,68 +795,60 @@ function renderChecks(snap) {
   (snap.steps || []).forEach(s => {
     const row = document.createElement("div");
     row.className = "check " + (s.status === "pass" ? "pass" : s.status === "fail" ? "fail"
-      : (s.status === "confirm" || s.status === "waiting" || s.status === "action") ? "active" : "");
+      : (s.status === "waiting" || s.status === "action") ? "active" : "");
     const mark = document.createElement("span");
     mark.className = "mark";
     mark.textContent = s.status === "pass" ? "✓" : s.status === "fail" ? "×"
-      : s.status === "confirm" || s.status === "waiting" ? "·" : "";
+      : s.status === "waiting" || s.status === "action" ? "·" : "";
     const label = document.createElement("span");
     label.className = "label"; label.textContent = s.name;
     row.append(mark, label);
-
-    if (s.status === "confirm") {
-      const prompt = document.createElement("span");
-      prompt.className = "prompt"; prompt.textContent = s.prompt;
-      row.appendChild(prompt);
-      const acts = document.createElement("span");
-      acts.className = "acts";
-      const yes = document.createElement("button");
-      yes.className = "ok"; yes.textContent = "正常";
-      yes.onclick = () => confirmCheck(s.id, true);
-      const no = document.createElement("button");
-      no.className = "bad"; no.textContent = "不正常";
-      no.onclick = () => confirmCheck(s.id, false);
-      acts.append(yes, no); row.appendChild(acts);
-    } else if (s.status === "waiting") {
-      const prompt = document.createElement("span");
-      prompt.className = "prompt"; prompt.textContent = s.prompt + "（等待信号）";
-      row.appendChild(prompt);
-    } else if (s.status === "pending" || s.status === "action") {
-      const res = document.createElement("span");
-      res.className = "res"; res.textContent = s.status === "action" ? "驱动中…" : "待检";
-      row.appendChild(res);
-    } else {
-      const res = document.createElement("span");
-      res.className = "res"; res.textContent = s.detail;
-      row.appendChild(res);
-    }
+    const res = document.createElement("span");
+    res.className = s.status === "waiting" ? "prompt" : "res";
+    res.textContent = s.detail || "待检";
+    row.appendChild(res);
     box.appendChild(row);
   });
-  $("check-bar").style.width = snap.total ? (snap.passed / snap.total * 100) + "%" : "0";
-  $("check-state").textContent = snap.running ? "进行中 " + snap.passed + "/" + snap.total
-    : snap.done ? (snap.ok ? "全部通过" : "有未通过项") : "未开始";
-  $("btn-check").disabled = snap.running;
-  $("btn-check-finish").disabled = !(snap.done && snap.ok);
+  $("check-bar").style.width = (snap.completed / snap.total * 100) + "%";
+  const state = snap.stopping ? "停止中" : snap.running ? "进行中" : snap.error ? "异常结束"
+    : snap.stopped ? "已停止" : snap.done ? "已结束" : "未开始";
+  $("check-state").textContent = `${state} · 输出 ${snap.outputs} 项（无回读） · 输入触发 ${snap.passed}/${snap.inputs}`
+    + (snap.error ? " · " + snap.error : "");
+  const btn = $("btn-check");
+  btn.textContent = snap.stopping ? "停止中…" : snap.running ? "停止检测"
+    : snap.done || snap.stopped || snap.error ? "重新检测" : "开始自检";
+  btn.dataset.action = snap.running ? "stop" : "start";
+  btn.disabled = snap.stopping;
+  $("btn-check-finish").disabled = !snap.can_save;
+  clearTimeout(checkTimer);
+  if (snap.running) checkTimer = setTimeout(pollCheck, 300);
 }
 
 async function pollCheck() {
-  const snap = await api("/api/selfcheck/status");
-  renderChecks(snap);
-  if (!snap.running && checkTimer) { clearInterval(checkTimer); checkTimer = null; }
+  try {
+    renderChecks(await api("/api/selfcheck/status", {cache: "no-store"}));
+  } catch {
+    $("check-state").textContent = "正在重新获取自检状态…";
+    checkTimer = setTimeout(pollCheck, 1000);
+  }
 }
 async function startCheck() {
-  const r = await postJson("/api/selfcheck/start", {});
-  if (!r.ok) { toast(r.error || r.msg || "无法开始"); return; }
-  if (checkTimer) clearInterval(checkTimer);
-  checkTimer = setInterval(pollCheck, 300);
-}
-async function confirmCheck(id, ok) {
-  await postJson("/api/selfcheck/confirm", {id, ok});
-  await pollCheck();
+  const btn = $("btn-check");
+  btn.disabled = true;
+  $("btn-check-finish").disabled = true;
+  clearTimeout(checkTimer);
+  try {
+    const r = await postJson("/api/selfcheck/" + (btn.dataset.action || "start"), {});
+    if (!r.ok) toast(r.error || r.msg || "操作失败");
+  } catch {
+    toast("请求失败，正在核对自检状态");
+  } finally {
+    await pollCheck();
+  }
 }
 async function finishCheck() {
   const r = await postJson("/api/selfcheck/finish", {});
-  if (!r.ok) { toast(r.error || "自检还没全部通过"); return; }
+  if (!r.ok) { toast(r.error || "当前结果无法保存"); return; }
   await loadProgress();
 }
 

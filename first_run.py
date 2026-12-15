@@ -235,20 +235,18 @@ def api_selfcheck_status():
     return jsonify(checker.snapshot())
 
 
-@app.post("/api/selfcheck/confirm")
-def api_selfcheck_confirm():
-    payload = request.get_json(silent=True) or {}
-    ok, msg = checker.confirm(str(payload.get("id") or ""), bool(payload.get("ok")))
+@app.post("/api/selfcheck/stop")
+def api_selfcheck_stop():
+    ok, msg = checker.stop()
     return jsonify({"ok": ok, "msg": msg})
 
 
 @app.post("/api/selfcheck/finish")
 def api_selfcheck_finish():
-    """通过所有自检项后保存进度。"""
     snap = checker.snapshot()
-    if not snap["done"] or not snap["ok"]:
-        return jsonify({"ok": False, "error": "自检还没全部通过", "snapshot": snap}), 409
-    mark_done("selfcheck", f"全部 {snap['total']} 项通过")
+    if not snap["can_save"]:
+        return jsonify({"ok": False, "error": "需完整运行一轮并收到所有输入信号", "snapshot": snap}), 409
+    mark_done("selfcheck", f"三色灯已演示、报警器已输出（无回读），输入已触发 {snap['passed']}/{snap['inputs']}")
     return jsonify({"ok": True})
 
 

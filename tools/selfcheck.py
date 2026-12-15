@@ -15,12 +15,11 @@ COLOR_SECONDS = 3.0
 GAP_SECONDS = 0.6
 ALARM_SECONDS = 0.8
 WAIT_SECONDS = 30
-CONFIRM_TIMEOUT = 30
 
 # (id, 名称, 类型, 给人看的提示)
 STEPS = [
-    ("rgb", "三色灯", "out", "三色灯应依次亮红、绿、蓝，请确认都看到了"),
-    ("alarm", "报警器", "out", "报警器应响一声，请确认听到了"),
+    ("rgb", "三色灯", "out", "依次演示红、绿、蓝"),
+    ("alarm", "报警器", "out", "输出一次报警信号"),
     ("start", "出发位光电", "in", "请遮挡出发位光电（或移开车）"),
     ("stop", "停车位光电", "in", "请遮挡停车位光电（或推车经过）"),
     ("switch", "学习开关", "in", "请拨动/按下学习开关"),
@@ -28,30 +27,28 @@ STEPS = [
 STEP_IDS = [s[0] for s in STEPS]
 STEP_BY_ID = {s[0]: s for s in STEPS}
 
-PENDING, ACTION, CONFIRM, WAITING, PASS, FAIL = (
-    "pending", "action", "confirm", "waiting", "pass", "fail"
+PENDING, ACTION, OUTPUT, WAITING, PASS, FAIL = (
+    "pending", "action", "output", "waiting", "pass", "fail"
 )
-TERMINAL = (PASS, FAIL)
+TERMINAL = (OUTPUT, PASS, FAIL)
 
 
 class SelfCheck:
-    """一次自检。start 起后台线程，网页轮询 snapshot，confirm 人工确认输出项。"""
+    """每次启动执行一轮，输出无回读，只统计实际收到的输入信号。"""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._steps = {}
-        self._confirms = {}
+        self._stop = threading.Event()
         self._running = False
         self._thread = None
-        self._gpio = None
         self._reset_states()
 
-    # ---------- 对外 ----------
     def _reset_states(self):
         self._steps = {
             sid: {"status": PENDING, "detail": ""} for sid in STEP_IDS
         }
-        self._confirms = {}
+        self._stop.clear()
+        self._error = ""
 
     def start(self):
         with self._lock:
@@ -59,20 +56,22 @@ class SelfCheck:
                 return False, "自检正在进行"
             self._reset_states()
             self._running = True
-            self._thread = threading.Thread(target=self._run, daemon=True)
-            self._thread.start()
+            try:
+                self._thread = threading.Thread(target=self._run, daemon=True)
+                self._thread.start()
+            except Exception:
+                self._running = False
+                self._error = "自检线程启动失败"
+                log.exception(self._error)
+                return False, self._error
         return True, "自检已开始"
 
-    def confirm(self, step_id, ok):
-        """人确认某个输出项正常/不正常。只有停在 confirm 的步骤收得进。"""
+    def stop(self):
         with self._lock:
             if not self._running:
                 return False, "当前没有自检"
-            state = self._steps.get(step_id)
-            if state is None or state["status"] != CONFIRM:
-                return False, "这一步不在等待确认"
-            self._confirms[step_id] = bool(ok)
-        return True, "已记录"
+            self._stop.set()
+        return True, "正在停止自检"
 
     def snapshot(self):
         with self._lock:
@@ -89,39 +88,31 @@ class SelfCheck:
                         "detail": st["detail"],
                     }
                 )
-            done = all(s["status"] in TERMINAL for s in steps)
-            passed = sum(1 for s in steps if s["status"] == PASS)
+            stopped = self._stop.is_set()
+            completed = sum(s["status"] in TERMINAL for s in steps)
+            passed = sum(s["status"] == PASS for s in steps)
+            inputs = sum(s["kind"] == "in" for s in steps)
+            done = not (self._running or stopped or self._error) and completed == len(steps)
             return {
                 "running": self._running,
+                "stopping": self._running and stopped,
+                "stopped": not self._running and stopped,
+                "error": self._error,
                 "steps": steps,
                 "done": done,
+                "completed": completed,
                 "passed": passed,
+                "inputs": inputs,
+                "outputs": sum(s["status"] == OUTPUT for s in steps),
                 "total": len(steps),
-                "ok": done and passed == len(steps),
+                "can_save": done and passed == inputs,
             }
 
-    # ---------- 内部 ----------
     def _set(self, sid, status, detail=""):
         with self._lock:
             st = self._steps[sid]
             st["status"] = status
             st["detail"] = detail
-
-    def _pause(self, seconds):
-        """等待指定秒数。"""
-        time.sleep(seconds)
-
-    def _wait_confirm(self, sid):
-        """等人点确认；返回 True/False，超时返回 False。"""
-        deadline = time.monotonic() + CONFIRM_TIMEOUT
-        while True:
-            with self._lock:
-                if sid in self._confirms:
-                    return self._confirms[sid]
-            if time.monotonic() >= deadline:
-                self._set(sid, FAIL, "等待确认超时")
-                return False
-            time.sleep(0.1)
 
     def _init_gpio(self, GPIO):
         GPIO.setwarnings(False)
@@ -138,21 +129,30 @@ class SelfCheck:
         for p in (RGB_RED_PIN, RGB_GREEN_PIN, RGB_BLUE_PIN):
             GPIO.output(p, GPIO.LOW if p == pin else GPIO.HIGH)
 
+    def _light(self, GPIO, pin, seconds):
+        if self._stop.is_set():
+            return
+        try:
+            self._set_color(GPIO, pin)
+            self._stop.wait(seconds)
+        finally:
+            self._set_color(GPIO, None)
+
     def _drive(self, GPIO, sid):
-        """执行一个输出项的动作。"""
         if sid == "alarm":
-            GPIO.output(ALARM_PIN, GPIO.HIGH)
-            self._pause(ALARM_SECONDS)
-            GPIO.output(ALARM_PIN, GPIO.LOW)
+            try:
+                GPIO.output(ALARM_PIN, GPIO.HIGH)
+                self._stop.wait(ALARM_SECONDS)
+            finally:
+                GPIO.output(ALARM_PIN, GPIO.LOW)
         elif sid == "rgb":
             for pin in (RGB_RED_PIN, RGB_GREEN_PIN, RGB_BLUE_PIN):
-                self._set_color(GPIO, pin)
-                self._pause(COLOR_SECONDS)
-                self._set_color(GPIO, None)
-                self._pause(GAP_SECONDS)
+                self._light(GPIO, pin, COLOR_SECONDS)
+                if self._stop.wait(GAP_SECONDS):
+                    return
 
     def _wait_signal(self, GPIO, sid):
-        """轮询电平变化直到触发或超时。"""
+        """轮询电平变化直到触发、停止或超时。"""
         pin, edge = {
             "start": (START_PIN, GPIO.BOTH),
             "stop": (STOP_PIN, GPIO.BOTH),
@@ -160,7 +160,7 @@ class SelfCheck:
         }[sid]
         deadline = time.monotonic() + WAIT_SECONDS
         last = GPIO.input(pin)
-        while True:
+        while not self._stop.is_set():
             now = GPIO.input(pin)
             if edge == GPIO.BOTH:
                 hit = now != last          # 任一变化（遮挡或离开都算）
@@ -171,47 +171,49 @@ class SelfCheck:
                 return True
             if time.monotonic() >= deadline:
                 return False
-            time.sleep(0.05)
+            self._stop.wait(0.05)
+        return False
 
     def _run(self):
+        GPIO = None
+        error = ""
         try:
             import Hobot.GPIO as GPIO
-        except Exception as error:  # 本机/非板子环境
-            log.exception("Hobot.GPIO 不可用，自检无法进行")
-            self._set(STEP_IDS[0], FAIL, f"无法加载 GPIO: {error}")
-            with self._lock:
-                self._running = False
-            return
-
-        try:
+            if self._stop.is_set():
+                return
             self._init_gpio(GPIO)
             for sid, name, kind, prompt in STEPS:
+                if self._stop.is_set():
+                    break
                 if kind == "out":
-                    self._set(sid, ACTION, "正在驱动输出…")
+                    self._set(sid, ACTION, prompt)
                     self._drive(GPIO, sid)
-                    self._set(sid, CONFIRM, prompt)
-                    ok = self._wait_confirm(sid)
-                    if self._steps[sid]["status"] != FAIL:  # 超时里已置 fail
-                        self._set(sid, PASS if ok else FAIL,
-                                  "人工确认正常" if ok else "人工确认异常")
+                    if self._stop.is_set():
+                        break
+                    detail = "已演示" if sid == "rgb" else "已输出"
+                    self._set(sid, OUTPUT, detail + "（无回读）")
                 else:
                     self._set(sid, WAITING, prompt)
                     ok = self._wait_signal(GPIO, sid)
+                    if self._stop.is_set():
+                        break
                     self._set(sid, PASS if ok else FAIL,
                               "信号已收到" if ok else f"{WAIT_SECONDS}秒内没等到触发")
-                if sid != "rgb" and ok and self._steps["rgb"]["status"] == PASS:
-                    try:
-                        self._set_color(GPIO, RGB_GREEN_PIN)
-                        self._pause(2.0)
-                    finally:
-                        self._set_color(GPIO, None)
-            log.info("自检结束: %s", self.snapshot()["passed"] )  # 占位，详情看 snapshot
-        except Exception:
+                    if ok:
+                        self._light(GPIO, RGB_GREEN_PIN, 2.0)
+        except Exception as exc:
+            error = f"自检异常：{exc}"
             log.exception("自检中途出错")
         finally:
-            try:
-                GPIO.cleanup()
-            except Exception:
-                pass
+            if GPIO is not None:
+                try:
+                    GPIO.cleanup()
+                except Exception:
+                    error += " GPIO 清理失败"
+                    log.exception("GPIO 清理失败")
             with self._lock:
+                self._error = error
+                for st in self._steps.values():
+                    if st["status"] not in TERMINAL:
+                        st.update(status="skipped", detail="已中断" if st["status"] != PENDING else "未执行")
                 self._running = False
