@@ -439,6 +439,12 @@
   <section class="page hide" id="p2">
     <div class="page-head">
       <h2>相机</h2>
+      <label>机型
+        <select id="machine-type">
+          <option value="spray">喷涂机</option>
+          <option value="weave">织网机</option>
+        </select>
+      </label>
       <span class="page-state" id="cam-state">—</span>
     </div>
 
@@ -606,8 +612,18 @@ liveView.onpointerdown = e => {
 };
 liveView.onlostpointercapture = () => { liveView.onpointermove = null; };
 const meshBox = $("mesh-box");
+const machineType = $("machine-type");
+function syncMachineType() {
+  meshBox.hidden = machineType.value === "weave";
+  if (meshBox.hidden) {
+    meshBox.open = false;
+    meshBox.querySelector("iframe")?.remove();
+  }
+}
+machineType.addEventListener("change", syncMachineType);
+syncMachineType();
 meshBox.addEventListener("toggle", () => {
-  if (!meshBox.open) {
+  if (meshBox.hidden || !meshBox.open) {
     meshBox.querySelector("iframe")?.remove();
     return;
   }

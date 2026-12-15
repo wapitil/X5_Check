@@ -19,8 +19,8 @@ CONFIRM_TIMEOUT = 30
 
 # (id, 名称, 类型, 给人看的提示)
 STEPS = [
-    ("alarm", "报警器", "out", "报警器应响一声，请确认听到了"),
     ("rgb", "三色灯", "out", "三色灯应依次亮红、绿、蓝，请确认都看到了"),
+    ("alarm", "报警器", "out", "报警器应响一声，请确认听到了"),
     ("start", "出发位光电", "in", "请遮挡出发位光电（或移开车）"),
     ("stop", "停车位光电", "in", "请遮挡停车位光电（或推车经过）"),
     ("switch", "学习开关", "in", "请拨动/按下学习开关"),
@@ -199,9 +199,11 @@ class SelfCheck:
                     ok = self._wait_signal(GPIO, sid)
                     self._set(sid, PASS if ok else FAIL,
                               "信号已收到" if ok else f"{WAIT_SECONDS}秒内没等到触发")
-                    if ok and sid == "switch":
+                if sid != "rgb" and ok and self._steps["rgb"]["status"] == PASS:
+                    try:
                         self._set_color(GPIO, RGB_GREEN_PIN)
                         self._pause(2.0)
+                    finally:
                         self._set_color(GPIO, None)
             log.info("自检结束: %s", self.snapshot()["passed"] )  # 占位，详情看 snapshot
         except Exception:
