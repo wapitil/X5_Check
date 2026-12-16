@@ -8,11 +8,35 @@ units=/etc/systemd/system
 sudo_cmd=()
 if (( EUID != 0 )); then sudo_cmd=(sudo); fi
 ctl() { "${sudo_cmd[@]}" systemctl "$@"; }
+web_port() {
+    local env
+    env=$(systemctl show "$web" -p Environment --value) || return 1
+    if [[ " $env " =~ [[:space:]]PORT=([1-9][0-9]{0,4})[[:space:]] && ${BASH_REMATCH[1]} -le 65535 ]]; then
+        echo "${BASH_REMATCH[1]}"
+    else
+        echo '无法读取已安装网页服务的有效 PORT，未生成地址。' >&2
+        return 1
+    fi
+}
+show_urls() {
+    local port=$1 label=$2 ips ip
+    ips=$(ip -4 -o addr show up scope global 2>/dev/null | awk '{split($4,a,"/"); if (!seen[a[1]]++) print a[1]}') || ips=''
+    if [[ -z $ips ]]; then
+        echo "$label：端口 $port，未获取到局域网 IPv4，联网后运行 bash deploy/install.sh --status"
+        return
+    fi
+    for ip in $ips; do
+        echo "$label：http://$ip:$port"
+    done
+}
 [[ $# -le 1 ]] || exit 2
+case ${1:-install} in
+    install|--no-deps|--deps-only|--status|--start|--restart) echo 'RDK X5 出厂检测及调试工具' ;;
+esac
 case ${1:-install} in
     --start|--restart)
         ctl "${1#--}" "$web"
-        port=$(systemctl show "$web" -p Environment --value | tr ' ' '\n' | sed -n 's/^PORT=//p')
+        port=$(web_port)
         for _ in {1..30}; do
             pid=$(systemctl show "$web" -p MainPID --value)
             if [[ $pid != 0 ]] && /usr/bin/python3 - "$port" "$pid" "$APP_DIR" <<'PY'
@@ -29,15 +53,24 @@ except (OSError, ValueError, http.client.HTTPException):
     sys.exit(1)
 PY
             then
-                echo "网页已就绪，端口 $port；本机地址：$(hostname -I)"
+                show_urls "$port" '网页已就绪'
                 exit 0
             fi
             sleep 0.5
         done
+        show_urls "$port" '预计地址（未确认就绪）'
         echo '未确认网页就绪，请检查 journalctl -u x5-check' >&2; exit 1 ;;
     --stop) ctl stop "$web"; exit 0 ;;
     --disable) ctl disable --now "$web"; exit 0 ;;
-    --status) systemctl show "$boot" "$web" -p Id -p ActiveState -p Result -p UnitFileState; exit 0 ;;
+    --status)
+        systemctl show "$boot" "$web" -p Id -p ActiveState -p Result -p UnitFileState
+        port=$(web_port)
+        if systemctl is-active --quiet "$web"; then
+            show_urls "$port" '服务已运行，配置地址'
+        else
+            show_urls "$port" '预计地址（服务未运行）'
+        fi
+        exit 0 ;;
     --uninstall)
         ctl disable --now "$boot" "$web"
         "${sudo_cmd[@]}" rm -f "$units/$boot" "$units/$web"
@@ -60,5 +93,7 @@ for unit in "$web" "$boot"; do
 done
 ctl daemon-reload
 ctl enable "$boot" "$web"
-echo "已启用开机自检和网页（端口 $PORT）。下次开机先自检，已有完成标记则跳过；网页自动启动。"
+echo '已启用开机自检和网页。下次开机先自检，已有完成标记则跳过；网页自动启动。'
+port=$(web_port)
+show_urls "$port" '预计地址（下次开机，按当前 IP）'
 echo '仅本次停止网页：bash deploy/install.sh --stop；停用自启：--disable；手动管理：--start / --restart / --status'
