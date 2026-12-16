@@ -22,7 +22,7 @@ show_urls() {
     local port=$1 label=$2 ips ip
     ips=$(ip -4 -o addr show up scope global 2>/dev/null | awk '{split($4,a,"/"); if (!seen[a[1]]++) print a[1]}') || ips=''
     if [[ -z $ips ]]; then
-        echo "$label：端口 $port，未获取到局域网 IPv4，联网后运行 bash deploy/install.sh --status"
+        echo "$label：端口 $port，未获取到局域网 IPv4，联网后运行 bash install.sh --status"
         return
     fi
     for ip in $ips; do
@@ -76,7 +76,7 @@ PY
         "${sudo_cmd[@]}" rm -f "$units/$boot" "$units/$web"
         ctl daemon-reload; exit 0 ;;
     --no-deps|--deps-only|install) ;;
-    *) echo '用法：bash deploy/install.sh [--deps-only|--no-deps|--start|--restart|--stop|--status|--disable|--uninstall]'; exit 2 ;;
+    *) echo '用法：bash install.sh [--deps-only|--no-deps|--start|--restart|--stop|--status|--disable|--uninstall]'; exit 2 ;;
 esac
 if [[ ${1:-} != --no-deps ]]; then
     "${sudo_cmd[@]}" apt-get install -y --no-install-recommends python3 python3-flask python3-opencv python3-numpy v4l-utils
@@ -96,4 +96,4 @@ ctl enable "$boot" "$web"
 echo '已启用开机自检和网页。下次开机先自检，已有完成标记则跳过；网页自动启动。'
 port=$(web_port)
 show_urls "$port" '预计地址（下次开机，按当前 IP）'
-echo '仅本次停止网页：bash deploy/install.sh --stop；停用自启：--disable；手动管理：--start / --restart / --status'
+echo '仅本次停止网页：bash install.sh --stop；停用自启：--disable；手动管理：--start / --restart / --status'
