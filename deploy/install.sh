@@ -42,7 +42,7 @@ case ${1:-install} in
             if [[ $pid != 0 ]] && /usr/bin/python3 - "$port" "$pid" "$APP_DIR" <<'PY'
 import hashlib, http.client, json, pathlib, sys
 port, pid, root = sys.argv[1:]
-files = ['first_run.py', 'tools/templates/portal.html', 'tools/templates/mesh.html']
+files = ['first_run.py', 'tools/templates/portal.html']
 build = hashlib.sha256(b''.join((pathlib.Path(root)/p).read_bytes() for p in files)).hexdigest()[:12]
 try:
     conn = http.client.HTTPConnection('127.0.0.1', int(port), timeout=1)
@@ -79,7 +79,7 @@ PY
     *) echo '用法：bash install.sh [--deps-only|--no-deps|--start|--restart|--stop|--status|--disable|--uninstall]'; exit 2 ;;
 esac
 if [[ ${1:-} != --no-deps ]]; then
-    "${sudo_cmd[@]}" apt-get install -y --no-install-recommends python3 python3-flask python3-opencv python3-numpy v4l-utils
+    "${sudo_cmd[@]}" apt-get install -y --no-install-recommends python3 python3-flask python3-opencv python3-numpy v4l-utils ffmpeg
     "${sudo_cmd[@]}" /usr/bin/python3 -c 'import cv2, flask, numpy, Hobot.GPIO'
     [[ ${1:-} != --deps-only ]] || exit 0
 fi

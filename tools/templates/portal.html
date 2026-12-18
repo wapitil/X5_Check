@@ -4,117 +4,150 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RDK X5 出厂检测及调试工具</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#172e35;font:15px/1.6 system-ui,sans-serif}main{max-width:1160px;margin:auto;padding:16px}
-header,.row,form{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:21px}section,details{background:white;border:1px solid #dbe3e5;padding:14px;border-radius:10px;margin-bottom:12px}
-button,input,select{font:inherit;padding:6px 10px;border:1px solid #bbcacc;border-radius:6px;color:inherit;background:white;max-width:100%}button,summary{cursor:pointer}summary{font-weight:600}button.primary{background:#096c62;color:white}input[type=number]{width:105px}button:disabled{opacity:.5}output,small{color:#425962;overflow-wrap:anywhere}form,.row{margin:10px 0}
-#stage{background:#10242c;overflow:auto;max-height:72vh;min-height:140px;border-radius:6px}canvas{display:block;width:100%}#stage.native canvas{width:auto}iframe{width:100%;height:78vh;border:0}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#f6f9fa;color:#183443;font:18px/1.45 'PingFang SC','Microsoft YaHei',sans-serif}main{max-width:1140px;margin:auto;padding:clamp(12px,3vw,36px)}
+header,nav,.bar,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #d2dfe3;padding-bottom:20px}h1{font-size:clamp(21px,3vw,30px);margin:0}button,select,input,summary{font:inherit;font-weight:600;border:1px solid #b9cdd3;background:white;color:inherit;border-radius:10px;padding:12px 18px;min-height:54px;max-width:100%}button,summary,select{cursor:pointer;touch-action:manipulation}button:active{filter:brightness(.92)}:focus-visible{outline:4px solid #ed942f;outline-offset:3px}button:disabled,select:disabled{opacity:.46;cursor:default}nav{gap:4px;padding:4px;border-radius:13px;background:#e6eef1}nav button{background:none;border:0}nav [aria-pressed=true],.primary{background:#086860;color:white;border-color:#086860}
+#pick{display:grid;grid-template-columns:1fr 1fr;gap:clamp(10px,3vw,30px);margin-top:8vh}.machine{color:#106452;background:#def5eb;border-color:#b1dfce;padding:clamp(12px,4vw,48px);border-radius:20px}#weave{color:#205d91;background:#e2f0ff;border-color:#bbd8f6}.machine svg{display:block;width:100%;margin:2vh auto 5vh;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:3}.machine span{display:flex;justify-content:space-between;align-items:center;font-size:clamp(22px,4vw,42px)}.machine span:after{content:'→';font-weight:400;font-size:1.25em}
+.bar,form,details{margin:16px 0}#device{max-width:min(100%,290px)}#view{position:relative;margin:auto;width:min(100%,74vh);background:#142938}canvas{display:block;width:100%}#grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}#grid button{border:1px solid white;border-radius:0;background:#102d4010;color:white;text-shadow:0 1px 4px black;font-size:24px;min-height:0;padding:0}#grid button:hover{background:#ffffff33}.actions{justify-content:center}.actions button{min-width:130px}#record,#disable{color:#a82a29}#record.on{background:#a82a29;color:white}#timer{font-variant-numeric:tabular-nums}summary{background:transparent;border:0;padding-left:0}details{border-top:1px solid #cddce1}input{width:120px}output{display:block;overflow-wrap:anywhere}#hardware{text-align:center;padding-top:20vh}#again{font-size:32px;padding:28px 64px}
+@media(max-width:650px){nav{width:100%}nav button{flex:1;padding:10px 4px}.bar{gap:8px}button,select{padding:10px}.machine svg{margin:12px auto 24px}.actions button{min-width:0;flex:auto}#pick{margin-top:5vh}.machine{min-width:0}#device{width:100%}}
 </style>
 <main>
-<header><h1>RDK X5 出厂检测及调试工具</h1><label>机型 <select id="machine"><option value="spray">喷涂机</option><option value="weave">织网机</option></select></label><button type="button" id="disable-web">关闭并取消自启</button></header>
-<output id="web-state" role="status"></output>
-<section>
-<div class="row"><select id="device" aria-label="相机"></select><select id="size" aria-label="分辨率"><option>2592x1944</option><option>1080p</option></select>
-<button id="scan">刷新设备</button><button class="primary" id="start">开启 / 切换预览</button><button id="stop">关闭预览</button></div>
-<div id="stage"><canvas id="image"></canvas></div>
-<div class="row"><button id="zoom">1:1 原像素</button><button id="photo">拍照保存</button><output id="notice"></output></div>
-<form id="controls"><label>曝光（0.1 ms）<input type="number" required id="exposure_time_absolute"></label><label>增益 <input type="number" required id="gain"></label><button>应用固定曝光</button><button type="button" id="auto">自动曝光</button></form>
+<header><h1>RDK X5 出厂检测及调试工具</h1><nav><button id="cam" aria-pressed="true">相机调试</button><button id="hw" aria-pressed="false">硬件检测</button></nav></header>
+<section id="pick">
+<button id="spray" class="machine">
+<svg viewBox="0 0 300 190" aria-hidden="true">
+<path d="M19 164h262M36 164V30h211v134m-197 0V45h183v119M27 133h243v21H27zM66 133v-14h113v14"/>
+<rect x="106" y="20" width="48" height="35" rx="4" fill="#f6fffb"/><path d="M118 55v18h24V55m-18 18v9h12v-9m-7-53C132 1 199 7 199 30M247 75h29v44h-29m8-34h13"/>
+<path stroke-dasharray="3 6" d="M124 89l-24 24m30-23v23m6-24 24 24m-34-21-12 21m20-21 12 21"/>
+<g fill="#f6fffb"><circle cx="70" cy="144" r="6"/><circle cx="110" cy="144" r="6"/><circle cx="150" cy="144" r="6"/><circle cx="190" cy="144" r="6"/><circle cx="230" cy="144" r="6"/></g></svg>
+<span>喷涂机</span></button>
+<button id="weave" class="machine">
+<svg viewBox="0 0 300 190" aria-hidden="true">
+<defs><pattern id="netting" width="12" height="12" patternUnits="userSpaceOnUse"><path stroke-width="1.3" d="M0 0l12 12M12 0 0 12"/></pattern></defs>
+<path d="M18 165h263M31 165V54h22v111m194 0V54h22v111M53 66h194M53 146h194M39 54V30h222v24M57 30V20h184v10"/>
+<path fill="url(#netting)" d="M76 76h148l14 51H62z"/><path d="M63 39v26m15-26v26m15-26v26m15-26v26m15-26v26m15-26v26m15-26v26m15-26v26m15-26v26m15-26v26m15-26v26m15-26v26"/>
+<rect x="50" y="63" width="200" height="14" rx="6" fill="#f7fbff"/><rect x="44" y="124" width="211" height="21" rx="10" fill="#f7fbff"/><circle cx="245" cy="134" r="10"/><circle cx="258" cy="97" r="16" fill="#e2f0ff"/><path d="M258 88v18m-9-9h18"/></svg>
+<span>织网机</span></button>
 </section>
-<details id="mesh"><summary>九区原像素诊断 · 记录与对比基准</summary></details>
-<details><summary>网络设置</summary>
-<p id="net"></p><button id="refresh">刷新网络</button>
-<form id="static"><label>固定 IP <input id="ip" required></label><label>网关 <input id="gateway" required></label><button>应用固定 IP</button><button id="dhcp" type="button">恢复 DHCP</button></form>
-<small>首次连接 WiFi 请在板端运行 bash setup_wifi.sh。更换地址后请用新地址重新连接。</small><p id="result" role="status"></p>
-</details><small>版本 {{ build }}</small>
-</main>
+<section id="work" hidden>
+<div class="bar"><button id="back">← 换机型</button><strong id="model"></strong><select id="device" aria-label="相机"></select><select id="size" aria-label="分辨率"><option value="2592x1944">2592×1944</option><option value="1080p">1920×1080</option></select><button id="open">开启预览</button></div>
+<div id="view"><canvas id="image" width="800" height="600" aria-label="实时画面"></canvas><div id="grid" hidden></div></div>
+<div class="bar actions"><button id="local">局部查看</button><button id="photo" class="primary">拍照</button><button id="record">开始录像</button><b id="timer" hidden></b></div>
+<details id="advanced"><summary>高级设置</summary>
+<form id="controls"><label>曝光 <input id="exposure_time_absolute" type="number" required></label><label>增益 <input id="gain" type="number" required></label><button id="apply">应用</button><button type="button" id="auto">自动曝光</button></form>
+<button id="disable">关闭并取消自启</button></details></section>
+<section id="hardware" hidden><button class="primary" id="again">重新检测</button></section>
+<output id="notice" role="status"></output></main>
 <script>
-const $=id=>document.getElementById(id), roi={{ roi|tojson }};
-$('disable-web').onclick=async function(){
-  if(this.disabled)return;
-  this.disabled=true;
-  const state=$('web-state');
-  state.textContent='正在取消自启…';
-  try{
-    const res=await fetch('/api/web/disable',{method:'POST',mode:'same-origin',redirect:'error',headers:{'X-X5-Action':'disable-web'}});
-    const data=await res.json();
-    if(!res.ok||!data.ok){state.textContent=data.error||'操作失败';this.disabled=false;return}
-    state.textContent='已取消自启，网页服务正在关闭。';
-    epoch++;panel.open=false;
-  }catch{
-    state.textContent='未收到有效响应，请检查网页服务状态。';
-    this.disabled=false;
-  }
+const $=id=>document.getElementById(id), note=text=>$('notice').textContent=text;
+let machine='', zone=-1, epoch=0, running=false, recording=false, checking=false, pending=false, closed=false;
+const routes={start:'camera/start',stop:'camera/stop',frame:'camera/snapshot',controls:'camera/controls',record_start:'camera/record/start',record_stop:'camera/record/stop',disable_web:'web/disable',recheck:'selfcheck/start'};
+async function api(key,data){
+  const post=routes[key], opts=post?{method:'POST',mode:'same-origin',redirect:'error',headers:{'X-X5-Action':key}}:{};
+  if(data){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}
+  const r=await fetch('/api/'+(post||key),opts), v=await r.json();
+  if(!r.ok)throw Error(v.error||'请求失败');return v;
+}
+function buttons(){
+  const busy=pending||closed||checking, blocked=busy||recording;
+  for(const id of ['back','hw','device','size','open','disable','again','spray','weave'])$(id).disabled=blocked;
+  for(const id of ['apply','auto'])$(id).disabled=blocked||!running;
+  $('cam').disabled=busy;$('photo').disabled=$('local').disabled=busy||!running;
+  $('record').disabled=busy||(!running&&!recording);
+  $('record').classList.toggle('on',recording);$('record').textContent=recording?'停止录像':'开始录像';
+  $('timer').hidden=!recording;$('open').textContent=running?'关闭预览':'开启预览';
+}
+function action(fn){return async e=>{
+  e.preventDefault();if(pending||closed)return;
+  pending=true;buttons();note('');
+  try{await fn()}catch(err){note(err.message)}finally{pending=false;buttons()}
+}}
+function full(){zone=-1;$('grid').hidden=true;$('local').textContent='局部查看'}
+for(let i=0;i<9;i++){
+  const cell=document.createElement('button');cell.textContent=i+1;
+  cell.onclick=()=>{zone=i;$('grid').hidden=true};$('grid').append(cell);
+}
+$('local').onclick=()=>{
+  if(zone>=0||!$('grid').hidden){full();return}
+  $('grid').hidden=false;$('local').textContent='返回全图';
 };
-async function api(path,data){
-  const r=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  const v=await r.json();if(!r.ok||v.ok===false)throw Error(v.error||'请求失败');return v;
-}
-function action(fn,id='notice'){
-  return async e=>{e?.preventDefault();try{await fn()}catch(err){$(id).textContent=err.message}};
-}
-const panel=$('mesh');
-function syncMesh(){
-  panel.hidden=$('machine').value==='weave';
-  if(panel.hidden)panel.open=false;
-  const frame=panel.querySelector('iframe');
-  if(!panel.open||panel.hidden){frame?.remove();return}
-  if(!frame){const f=document.createElement('iframe');f.title='九区诊断';f.src='/mesh';panel.append(f)}
-}
-$('machine').onchange=panel.ontoggle=syncMesh;syncMesh();
-let epoch=0;
+function blank(){epoch++;running=false;full();$('image').width=800;$('image').height=600}
 async function live(token){
   if(token!==epoch)return;
   try{
-    const res=await fetch('/api/camera/frame');if(!res.ok)throw Error('等待画面');
-    const img=await createImageBitmap(await res.blob());
+    const r=await fetch('/api/camera/frame');if(!r.ok)throw Error('等待相机出图');
+    const img=await createImageBitmap(await r.blob());
     try{
       if(token!==epoch)return;
-      const canvas=$('image'), y=Math.floor(img.height*roi.top), h=Math.floor(img.height*roi.bottom)-y;
-      if(canvas.width!==img.width||canvas.height!==h){canvas.width=img.width;canvas.height=h}
-      canvas.getContext('2d').drawImage(img,0,y,img.width,h,0,0,img.width,h);
+      const canvas=$('image'), cols=zone<0?1:3, w=img.width/cols,h=img.height/cols;
+      const x=zone<0?0:zone%3*w,y=zone<0?0:Math.floor(zone/3)*h;
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;$('view').style.width=`min(100%,${60*w/h}vh)`}
+      canvas.getContext('2d').drawImage(img,x,y,w,h,0,0,w,h);
+      if($('notice').textContent==='等待相机出图')note('');
     }finally{img.close()}
-  }catch(err){if(token===epoch)$('notice').textContent=err.message}
-  if(token===epoch)setTimeout(()=>live(token),250);
+  }catch(err){if(token===epoch)note(err.message)}
+  if(token===epoch)setTimeout(()=>live(token),120);
 }
-async function scan(){
-  const s=await api('camera/status'), d=await api('camera/devices');
-  $('device').replaceChildren(...d.devices.map(x=>new Option(x.name,x.path)));
-  const wanted=s.device||d.preferred;
-  if(d.devices.some(x=>x.path===wanted))$('device').value=wanted;
-  $('size').value=s.quality;
-  if(s.running){live(++epoch);await controls()}
-  else $('notice').textContent=d.devices.length?'选择设备后开启预览':'未检测到 MJPG 相机';
-}
-async function controls(data){
-  const v=await api('camera/controls',data);
+async function exposure(data){
+  const v=await api(data?'controls':'camera/controls',data);
   for(const c of v.controls){const el=$(c.name);el.min=c.min??'';el.max=c.max??'';el.step=c.step;el.value=c.value??''}
 }
-$('scan').onclick=action(scan);
-$('start').onclick=action(async()=>{
-  panel.open=false;
-  await api('camera/start',{path:$('device').value,quality:$('size').value});
-  $('notice').textContent='预览已开启';live(++epoch);await controls();
+async function scan(s){
+  const d=await api('camera/devices');$('device').replaceChildren(...d.devices.map(x=>new Option(x.name,x.path)));
+  const wanted=s.device||d.preferred;if(d.devices.some(x=>x.path===wanted))$('device').value=wanted;
+  if(!d.devices.length)note('未找到相机，接入后点开启预览');
+}
+async function openCamera(){
+  if(!$('device').value)await scan({});if(!$('device').value)return;
+  await api('start',{path:$('device').value,quality:$('size').value});full();running=true;live(++epoch);await exposure();
+}
+async function enter(id){
+  sessionStorage.setItem('machine',id);
+  machine=id;$('model').textContent=$(id).textContent.trim();$('pick').hidden=true;$('work').hidden=false;
+  $('local').hidden=id!=='spray';full();
+  const s=await api('camera/status');sync(s);$('size').value=s.quality;
+  if(s.running){running=true;live(++epoch)}
+  await scan(s);if(s.running){if(!recording)await exposure()}else await openCamera();
+}
+for(const id of ['spray','weave'])$(id).onclick=action(()=>enter(id));
+async function leave(hardware){
+  if(machine&&running)await api('stop');blank();machine='';$('advanced').open=false;
+  $('work').hidden=true;$('hardware').hidden=!hardware;$('pick').hidden=hardware;
+  $('cam').setAttribute('aria-pressed',String(!hardware));$('hw').setAttribute('aria-pressed',String(hardware));
+}
+$('back').onclick=action(()=>leave(false));$('hw').onclick=action(()=>leave(true));
+$('cam').onclick=action(()=>{if(!$('hardware').hidden)return leave(false)});
+$('open').onclick=action(async()=>{if(!running)return openCamera();await api('stop');blank()});
+$('device').onchange=$('size').onchange=action(async()=>{if(running)await openCamera()});
+$('photo').onclick=action(async()=>note('照片已保存：'+(await api('frame')).path));
+$('record').onclick=action(async()=>{
+  if(recording){const v=await api('record_stop');recording=false;note('录像已保存：'+v.path)}
+  else{await api('record_start');recording=true;$('timer').textContent='00:00'}
 });
-$('stop').onclick=action(async()=>{panel.open=false;await api('camera/stop',{});epoch++;$('image').width=0;$('notice').textContent='预览已关闭'});
-$('photo').onclick=action(async()=>{$('notice').textContent='已保存到板端 '+(await api('camera/snapshot',{})).path});
-$('zoom').onclick=()=>{const s=$('stage'), on=s.classList.toggle('native');$('zoom').textContent=on?'恢复适配':'1:1 原像素';s.scrollLeft=on?(s.scrollWidth-s.clientWidth)/2:0;s.scrollTop=on?(s.scrollHeight-s.clientHeight)/2:0};
-$('controls').onsubmit=action(()=>controls({auto:false,values:{exposure_time_absolute:$('exposure_time_absolute').valueAsNumber,gain:$('gain').valueAsNumber}}));
-$('auto').onclick=action(()=>controls({auto:true}));
-async function refresh(){
-  const s=await api('net/status');$('net').textContent=[s.iface,s.conn||'未连接',s.ip,s.method].join(' · ');
-  $('ip').value=s.ip;$('gateway').value=s.gateway;
+$('controls').onsubmit=action(()=>exposure({auto:false,values:{exposure_time_absolute:$('exposure_time_absolute').valueAsNumber,gain:$('gain').valueAsNumber}}));
+$('auto').onclick=action(()=>exposure({auto:true}));
+$('disable').onclick=action(async()=>{await api('disable_web');closed=true;blank();note('已取消自启，网页正在关闭')});
+$('again').onclick=action(async()=>{await api('recheck');checking=true});
+function sync(s){
+  checking=s.checking;recording=s.recording;
+  if(recording)$('timer').textContent=[Math.floor(s.elapsed/60),s.elapsed%60].map(v=>String(v).padStart(2,'0')).join(':');
+  if(running&&!s.running){blank();note('预览已停止')}
+  if(machine&&s.error)note(s.error);
+  buttons();
 }
-async function apply(path,data){
-  const v=await api(path,data);$('result').textContent=v.msg;
-  for(let i=0;i<35;i++){
-    await new Promise(resolve=>setTimeout(resolve,2000));
-    const job=await api('net/apply/result');if(job.busy)continue;
-    if(job.result)$('result').textContent=job.result.msg||job.result.error;
-    await refresh();return;
-  }
+async function poll(){
+  if(closed)return;
+  if(!pending)try{
+    const token=epoch,s=await api('camera/status');
+    if(!pending&&token===epoch){
+      sync(s);
+      if(recording&&!machine){
+        $('hardware').hidden=true;$('cam').setAttribute('aria-pressed','true');$('hw').setAttribute('aria-pressed','false');
+        await action(()=>enter(sessionStorage.getItem('machine')==='weave'?'weave':'spray'))({preventDefault(){}});
+      }
+    }
+  }catch(err){note('无法连接服务，请检查网络')}
+  setTimeout(poll,1000);
 }
-$('refresh').onclick=action(refresh,'result');
-$('static').onsubmit=action(()=>apply('net/static',{ip:$('ip').value,gateway:$('gateway').value}),'result');
-$('dhcp').onclick=action(()=>apply('net/dhcp',{}),'result');
-action(scan)();action(refresh,'result')();
+buttons();poll();
 </script>
 </html>

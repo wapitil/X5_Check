@@ -123,21 +123,26 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if DONE.exists():
             return
-        STATE.mkdir(parents=True, exist_ok=True)
         signal.signal(signal.SIGTERM, interrupt)
-        report = {'completed': False, 'started': time.time()}
+        run_round()
+
+
+def run_round():
+    """调用方持有设备锁。手动检测不受开机标记限制。"""
+    STATE.mkdir(parents=True, exist_ok=True)
+    report = {'completed': False, 'started': time.time()}
+    save(STATE / 'result.json', report)
+    try:
+        run(report)
+    except (Exception, KeyboardInterrupt) as exc:
+        report['error'] = repr(exc)
         save(STATE / 'result.json', report)
-        try:
-            run(report)
-        except (Exception, KeyboardInterrupt) as exc:
-            report['error'] = repr(exc)
-            save(STATE / 'result.json', report)
-            raise
-        report.update(completed=True, finished=time.time(),
-                      inputs_camera_ok=bool(report['start'] and report['stop'] and report['camera']))
-        save(STATE / 'result.json', report)
-        print(json.dumps(report, ensure_ascii=False))
-        save(DONE, report['finished'])
+        raise
+    report.update(completed=True, finished=time.time(),
+                  inputs_camera_ok=bool(report['start'] and report['stop'] and report['camera']))
+    save(STATE / 'result.json', report)
+    print(json.dumps(report, ensure_ascii=False))
+    save(DONE, report['finished'])
 
 
 if __name__ == '__main__':

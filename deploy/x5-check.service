@@ -12,4 +12,4 @@ Environment=PORT=8088
 Environment=WIFI_IFACE=wlan0
 ExecStart=/usr/bin/python3 -u __APP_DIR__/first_run.py
 KillMode=mixed
-TimeoutStopSec=10
+TimeoutStopSec=135

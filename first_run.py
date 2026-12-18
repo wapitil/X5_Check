@@ -1,8 +1,7 @@
-"""按需启动的相机和网络调试网页。"""
+"""出厂相机调试和手动硬件检测。"""
 import argparse
 import fcntl
 from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import signal
@@ -16,24 +15,27 @@ from flask import Flask, Response, jsonify, render_template, request
 
 from tools.camera import (RawMjpegStream, apply_controls_subset, clamp_ctrl, ctrl_ranges,
                           mjpg_modes, pick_mode, read_ctrl, run_v4l2)
-from tools.enhance import PREVIEW_ROI, encode_jpeg
-from tools.network import IFACE_DEFAULT, NetworkManager, net_state
 from tools.progress import preferred_device, remember_camera_device
+from tools.selfcheck import run_round
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / 'tools/templates'
-BUILD = sha256(Path(__file__).read_bytes() + (TEMPLATES / 'portal.html').read_bytes()
-               + (TEMPLATES / 'mesh.html').read_bytes()).hexdigest()[:12]
+BUILD = sha256(Path(__file__).read_bytes() + (TEMPLATES / 'portal.html').read_bytes()).hexdigest()[:12]
 app = Flask(__name__, template_folder=str(TEMPLATES))
-network = NetworkManager()
-IFACE = os.getenv('WIFI_IFACE', IFACE_DEFAULT)
-HOSTNAME = os.getenv('PORTAL_HOSTNAME', '')
 PORT = int(os.getenv('PORT', '8088'))
 SIZES = {'2592x1944': (2592, 1944), '1080p': (1920, 1080)}
 EXPOSURE = ('exposure_time_absolute', 'gain')
 lock = threading.Lock()
-stream = None
+stream = recording = check = None
+closing = False
 quality = '2592x1944'
+
+
+@app.before_request
+def same_origin():
+    if request.method == 'POST' and (request.headers.get('Origin') != request.host_url.rstrip('/')
+                                     or request.headers.get('X-X5-Action') != request.endpoint):
+        return jsonify(error='请从调试网页直接操作'), 403
 
 
 @app.after_request
@@ -46,12 +48,7 @@ def headers(response):
 @app.get('/')
 @app.get('/portal', strict_slashes=False)
 def index():
-    return render_template('portal.html', build=BUILD, roi=PREVIEW_ROI)
-
-
-@app.get('/mesh', strict_slashes=False)
-def mesh():
-    return render_template('mesh.html', hostname=HOSTNAME, build=BUILD)
+    return render_template('portal.html')
 
 
 @app.get('/api/version')
@@ -59,54 +56,45 @@ def version():
     return jsonify(build=BUILD, pid=os.getpid())
 
 
-disable_lock = threading.Lock()
+def busy():
+    return closing or (check and check.is_alive()) or (recording and recording.thread.is_alive())
+
+
+def conflict():
+    return jsonify(error='设备忙，请先结束录像或等待检测结束'), 409
 
 
 @app.post('/api/web/disable')
 def disable_web():
-    if (request.headers.get('Origin') != request.host_url.rstrip('/') or
-            request.headers.get('X-X5-Action') != 'disable-web' or
-            request.args or request.content_length or request.headers.get('Transfer-Encoding')):
-        return jsonify(error='请从本机网页直接操作'), 403
-    if not disable_lock.acquire(blocking=False):
-        return jsonify(error='网页正在关闭'), 409
-    try:
+    global closing
+    if request.args or request.content_length or request.headers.get('Transfer-Encoding'):
+        return jsonify(error='不接受参数'), 400
+    with lock:
+        if busy():
+            return conflict()
         unit = 'x5-check.service'
         pid = subprocess.check_output(['/usr/bin/systemctl', 'show', unit, '-p', 'MainPID', '--value'],
                                       text=True, timeout=5).strip()
         if pid != str(os.getpid()):
-            disable_lock.release()
             return jsonify(error='当前网页不是系统服务启动的'), 409
         subprocess.run(['/usr/bin/systemctl', 'disable', unit], check=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        disable_lock.release()
-        app.logger.exception('取消网页自启失败')
-        return jsonify(error='未能确认取消自启，网页仍在运行，请检查服务权限'), 503
+        closing = True
     response = jsonify(ok=True)
     response.call_on_close(lambda: os.kill(os.getpid(), signal.SIGTERM))
     return response
 
 
-@app.get('/api/net/status')
-def net_status():
-    return jsonify(net_state(IFACE))
-
-
-@app.get('/api/net/apply/result')
-def net_result():
-    return jsonify(network.job)
-
-
-@app.post('/api/net/static')
-def net_static():
-    data, code = network.apply_static(request.get_json() or {}, IFACE, HOSTNAME, PORT)
-    return jsonify(data), code
-
-
-@app.post('/api/net/dhcp')
-def net_dhcp():
-    data, code = network.apply_dhcp(IFACE)
-    return jsonify(data), code
+@app.post('/api/selfcheck/start')
+def recheck():
+    global check
+    with lock:
+        if busy():
+            return conflict()
+        close_stream()
+        # 网页已持有跨进程设备锁，直接复用同一轮检测，不再申请第二把文件锁。
+        check = threading.Thread(target=run_round, name='selfcheck')
+        check.start()
+    return jsonify(ok=True)
 
 
 def devices():
@@ -122,14 +110,20 @@ def devices():
 
 @app.get('/api/camera/devices')
 def list_devices():
-    return jsonify(devices=devices(), preferred=preferred_device())
+    with lock:
+        if closing or (check and check.is_alive()):
+            return conflict()
+        return jsonify(devices=devices(), preferred=preferred_device())
 
 
 @app.get('/api/camera/status')
 def status():
-    current = stream
-    return jsonify(running=bool(current and current.running), quality=quality,
-                   device=current.device if current else None)
+    with lock:
+        active = bool(recording and recording.thread.is_alive())
+        return jsonify(running=bool(stream and stream.running), quality=quality,
+                       device=stream.device if stream else None, checking=bool(check and check.is_alive()),
+                       recording=active, elapsed=int(time.monotonic()-recording.start) if active else 0,
+                       error=recording.error if recording and not active else '')
 
 
 def close_stream():
@@ -143,9 +137,11 @@ def open_stream(device, size, values=None, auto=False):
     global stream
     if values is None and not auto and read_ctrl(device, 'auto_exposure') == 1:
         values = {n: v for n in EXPOSURE if (v := read_ctrl(device, n)) is not None}
-    close_stream()
     mode = pick_mode(device, SIZES[size])
     args = mode['width'], mode['height'], mode['fps']
+    if args[:2] != SIZES[size]:
+        raise RuntimeError('设备不支持该分辨率')
+    close_stream()
     current = RawMjpegStream(device, *args)
 
     def prepare():
@@ -162,6 +158,8 @@ def open_stream(device, size, values=None, auto=False):
                 run_v4l2(device, ['-c', f'{name}={value}'])
     try:
         current.configure(*args, prepare=prepare)
+        if (current.width, current.height) != SIZES[size]:
+            raise RuntimeError('相机实际分辨率不符')
     except Exception:
         current.stop()
         raise
@@ -181,9 +179,11 @@ def start():
     data = request.get_json()
     device = data.get('path')
     with lock:
+        if busy():
+            return conflict()
         size = data.get('quality', quality)
         if size not in SIZES or device not in [d['path'] for d in devices()]:
-            return jsonify(ok=False, error='请选择有效的相机和分辨率'), 400
+            return jsonify(error='请选择有效的相机和分辨率'), 400
         open_stream(device, size)
         quality = size
         remember_camera_device(device)
@@ -193,6 +193,8 @@ def start():
 @app.post('/api/camera/stop')
 def stop():
     with lock:
+        if busy():
+            return conflict()
         close_stream()
     return jsonify(ok=True)
 
@@ -200,8 +202,10 @@ def stop():
 @app.route('/api/camera/controls', methods=['GET', 'POST'])
 def controls():
     with lock:
+        if busy():
+            return conflict()
         if not stream:
-            return jsonify(ok=False, error='请先开启预览'), 409
+            return jsonify(error='请先开启预览'), 409
         device = stream.device
         ranges = ctrl_ranges(device)
         if request.method == 'POST':
@@ -210,11 +214,11 @@ def controls():
             try:
                 values = {} if auto else {n: clamp_ctrl(int(data['values'][n]), ranges.get(n)) for n in EXPOSURE}
             except (KeyError, ValueError, TypeError):
-                return jsonify(ok=False, error='请填写曝光和增益'), 400
+                return jsonify(error='请填写曝光和增益'), 400
             open_stream(device, quality, values, auto)
             if not auto and (read_ctrl(device, 'auto_exposure') != 1 or
                              any(read_ctrl(device, n) != v for n, v in values.items())):
-                return jsonify(ok=False, error='相机未保持固定曝光'), 409
+                return jsonify(error='相机未保持固定曝光'), 409
         items = []
         for name in EXPOSURE:
             lo, hi, step = ranges.get(name, (None, None, None))
@@ -228,59 +232,88 @@ def frame():
     with lock:
         raw = stream.snapshot() if stream and stream.running else None
     if not raw:
-        return jsonify(ok=False, error='等待相机出图'), 409
+        return jsonify(error='等待相机出图'), 409
     if request.method == 'GET':
         return Response(raw, mimetype='image/jpeg')
     if cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR) is None:
-        return jsonify(ok=False, error='照片解码失败'), 502
+        return jsonify(error='照片解码失败'), 502
     path = ROOT / 'data/photos' / f'{time.time_ns()}.jpg'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
-    return jsonify(ok=True, path=str(path.relative_to(ROOT)))
+    return jsonify(path=str(path.relative_to(ROOT)))
 
 
-WINDOW = np.outer(np.hanning(192), np.hanning(192)).astype(np.float32)
-SCALE = 2.0 / float(WINDOW.sum())
+class Recording:
+    def __init__(self, source):
+        self.path = ROOT / 'video' / f'{time.time_ns()}.mp4'
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.done = threading.Event()
+        self.error = ''
+        self.start = time.monotonic()
+        self.proc = subprocess.Popen(['ffmpeg', '-n', '-loglevel', 'error', '-f', 'mjpeg',
+                                      '-framerate', str(source.fps), '-i', 'pipe:0', '-c:v', 'copy',
+                                      str(self.path)], stdin=subprocess.PIPE)
+        self.thread = threading.Thread(target=self.write, args=(source,), name='record')
+        try:
+            self.thread.start()
+        except Exception:
+            self.proc.kill()
+            self.proc.wait()
+            raise
+
+    def write(self, source):
+        seq = 0
+        try:
+            with self.proc.stdin as pipe:
+                while not self.done.is_set() or not seq:
+                    next_seq, raw = source.next_frame(seq, timeout=2)
+                    if not source.running or next_seq == seq or not raw:
+                        raise RuntimeError('相机停止出图')
+                    pipe.write(raw)
+                    seq = next_seq
+        except (RuntimeError, OSError) as exc:
+            self.error = str(exc)
+        finally:
+            try:
+                if self.proc.wait(timeout=4) or not self.path.stat().st_size:
+                    self.error = '录像写入失败，请检查存储空间'
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+                self.error = '录像收尾超时'
+            except OSError as exc:
+                self.error = str(exc)
+
+    def finish(self):
+        self.done.set()
+        self.thread.join(6)
+        if self.thread.is_alive():
+            self.error = '录像收尾超时'
+            self.proc.kill()
+            self.thread.join(1)
 
 
-def zone(patch):
-    mean = float(patch.mean())
-    spectrum = cv2.dft((patch.astype(np.float32) - mean) * WINDOW, flags=cv2.DFT_COMPLEX_OUTPUT)
-    power = np.fft.fftshift(cv2.magnitude(spectrum[:, :, 0], spectrum[:, :, 1]))
-    return [round(float(power[87:106, 111:135].max()) * SCALE, 2),
-            round(float(power[111:135, 87:106].max()) * SCALE, 2), round(mean, 1)]
+@app.post('/api/camera/record/start')
+def record_start():
+    global recording
+    with lock:
+        if busy():
+            return conflict()
+        if not stream or not stream.running or not stream.snapshot():
+            return jsonify(error='请等待相机出图'), 409
+        recording = Recording(stream)
+    return jsonify(ok=True)
 
 
-@app.get('/api/camera/mesh')
-def diagnostic():
-    current = stream
-    if not current or not current.running:
-        return jsonify(error='预览未开', stopped=True), 409
-    sequence, raw = current.next_frame(timeout=0.3)
-    gray = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE) if raw else None
-    if gray is None:
-        return jsonify(error='等待可解码画面'), 409
-    height, width = gray.shape
-    view = gray[int(height * PREVIEW_ROI['top']):int(height * PREVIEW_ROI['bottom'])]
-    h, w = view.shape
-    if min(h, w) < 576:
-        return jsonify(error='请提高分辨率'), 409
-    patches = []
-    for row in range(3):
-        y = (2 * row + 1) * h // 6
-        for col in range(3):
-            x = (2 * col + 1) * w // 6
-            patches.append(view[y-96:y+96, x-96:x+96])
-    if request.args.get('mode') == 'detail':
-        jpeg = encode_jpeg(np.vstack([np.hstack(patches[i:i+3]) for i in (0, 3, 6)]))
-    else:
-        jpeg = encode_jpeg(cv2.resize(view, (1280, max(1, h*1280//w)), interpolation=cv2.INTER_AREA), 85)
-    if not jpeg or current is not stream or not current.running:
-        return jsonify(error='采集状态变化'), 409
-    response = Response(jpeg, mimetype='image/jpeg')
-    response.headers['X-Mesh'] = json.dumps(dict(device=current.device, size=[width, height],
-                                                 sequence=sequence, zones=[zone(p) for p in patches]))
-    return response
+@app.post('/api/camera/record/stop')
+def record_stop():
+    with lock:
+        if not recording:
+            return jsonify(error='没有录像'), 409
+        recording.finish()
+        if recording.error:
+            return jsonify(error=recording.error), 500
+        return jsonify(path=str(recording.path.relative_to(ROOT)))
 
 
 def shutdown(signum, frame):
@@ -288,18 +321,20 @@ def shutdown(signum, frame):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='相机与网络调试')
+    parser = argparse.ArgumentParser(description='相机调试与硬件检测')
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', default=PORT, type=int)
-    parser.add_argument('--iface', default=IFACE)
-    parser.add_argument('--hostname', default=HOSTNAME)
     args = parser.parse_args()
-    PORT, IFACE, HOSTNAME = args.port, args.iface, args.hostname
     with open('/run/x5-check.lock', 'a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         signal.signal(signal.SIGTERM, shutdown)
         try:
-            app.run(host=args.host, port=PORT, threaded=True, use_reloader=False)
+            app.run(host=args.host, port=args.port, threaded=True, use_reloader=False)
         finally:
             with lock:
+                closing = True
+                if recording and recording.thread.is_alive():
+                    recording.finish()
                 close_stream()
+                if check and check.is_alive():
+                    check.join()
