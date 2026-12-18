@@ -9,6 +9,12 @@ header,nav,.bar,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}hea
 #pick{display:grid;grid-template-columns:1fr 1fr;gap:clamp(10px,3vw,30px);margin-top:8vh}.machine{color:#106452;background:#def5eb;border-color:#b1dfce;padding:clamp(12px,4vw,48px);border-radius:20px}#weave{color:#205d91;background:#e2f0ff;border-color:#bbd8f6}.machine svg{display:block;width:100%;margin:2vh auto 5vh;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:3}.machine span{display:flex;justify-content:space-between;align-items:center;font-size:clamp(22px,4vw,42px)}.machine span:after{content:'→';font-weight:400;font-size:1.25em}
 .bar,form,details{margin:16px 0}#device{max-width:min(100%,290px)}#view{position:relative;margin:auto;width:min(100%,74vh);background:#142938}canvas{display:block;width:100%}#grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}#grid button{border:1px solid white;border-radius:0;background:#102d4010;color:white;text-shadow:0 1px 4px black;font-size:24px;min-height:0;padding:0}#grid button:hover{background:#ffffff33}.actions{justify-content:center}.actions button{min-width:130px}#record,#disable{color:#a82a29}#record.on{background:#a82a29;color:white}#timer{font-variant-numeric:tabular-nums}summary{background:transparent;border:0;padding-left:0}details{border-top:1px solid #cddce1}input{width:120px}output{display:block;overflow-wrap:anywhere}#hardware{text-align:center;padding-top:20vh}#again{font-size:32px;padding:28px 64px}
 @media(max-width:650px){nav{width:100%}nav button{flex:1;padding:10px 4px}.bar{gap:8px}button,select{padding:10px}.machine svg{margin:12px auto 24px}.actions button{min-width:0;flex:auto}#pick{margin-top:5vh}.machine{min-width:0}#device{width:100%}}
+main:has(#work:not([hidden])){max-width:none;padding:8px 1vw}
+main:has(#work:not([hidden])) header{padding-bottom:6px}
+#work .bar{margin:8px 0;justify-content:center}
+#view{width:min(100%,calc(var(--preview-height,82vh) * var(--ratio,1.333333)))}
+@supports(height:1dvh){#view{--preview-height:max(78dvh,calc(100dvh - 216px))}}
+#image{height:auto}
 </style>
 <main>
 <header><h1>RDK X5 出厂检测及调试工具</h1><nav><button id="cam" aria-pressed="true">相机调试</button><button id="hw" aria-pressed="false">硬件检测</button></nav></header>
@@ -31,7 +37,7 @@ header,nav,.bar,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}hea
 <section id="work" hidden>
 <div class="bar"><button id="back">← 换机型</button><strong id="model"></strong><select id="device" aria-label="相机"></select><select id="size" aria-label="分辨率"><option value="2592x1944">2592×1944</option><option value="1080p">1920×1080</option></select><button id="open">开启预览</button></div>
 <div id="view"><canvas id="image" width="800" height="600" aria-label="实时画面"></canvas><div id="grid" hidden></div></div>
-<div class="bar actions"><button id="local">局部查看</button><button id="photo" class="primary">拍照</button><button id="record">开始录像</button><b id="timer" hidden></b></div>
+<div class="bar actions"><select id="crop" aria-label="预览裁边"><option value="auto">自动裁边</option><option value="raw">原图</option></select><span id="pixels"></span><button id="local">局部查看</button><button id="photo" class="primary">拍照</button><button id="record">开始录像</button><b id="timer" hidden></b></div>
 <details id="advanced"><summary>高级设置</summary>
 <form id="controls"><label>曝光 <input id="exposure_time_absolute" type="number" required></label><label>增益 <input id="gain" type="number" required></label><button id="apply">应用</button><button type="button" id="auto">自动曝光</button></form>
 <button id="disable">关闭并取消自启</button></details></section>
@@ -61,16 +67,63 @@ function action(fn){return async e=>{
   pending=true;buttons();note('');
   try{await fn()}catch(err){note(err.message)}finally{pending=false;buttons()}
 }}
-function full(){zone=-1;$('grid').hidden=true;$('local').textContent='局部查看'}
+const sample=document.createElement('canvas');
+sample.width=128;sample.height=120;
+const ctx=sample.getContext('2d',{willReadFrequently:true});
+let crop=null,candidate=null,hits=0,nextSample=0,sourceSize='';
+function resetCrop(){
+  crop=candidate=null;hits=nextSample=0;sourceSize='';$('pixels').textContent='';full();
+}
+$('crop').onchange=resetCrop;
+function detectEdges(img){
+  const {width:W,height:H}=img, sw=sample.width,sh=sample.height;
+  ctx.drawImage(img,0,0,sw,sh);
+  const pixels=ctx.getImageData(0,0,sw,sh).data;
+  function edge(start,step){
+    let rows=0;
+    for(let y=start;y>=0&&y<sh;y+=step){
+      let white=0;
+      for(let i=y*sw*4,end=i+sw*4;i<end;i+=4){
+        if(Math.min(pixels[i],pixels[i+1],pixels[i+2])>=245)white++;
+      }
+      if(white<sw*0.9)break;
+      rows++;
+    }
+    return rows>=3?Math.ceil(rows*H/sh):0;
+  }
+  const top=edge(0,1),bottom=edge(sh-1,-1),available=H-top-bottom;
+  const w=Math.floor(W/640)*640,h=Math.floor(available/640)*640;
+  if(!(top||bottom)||w<640||h<640)return null;
+  return {x:Math.floor((W-w)/2),y:top+Math.floor((available-h)/2),w,h};
+}
+function previewRect(img){
+  const size=`${img.width}×${img.height}`;
+  if(size!==sourceSize){resetCrop();sourceSize=size}
+  const now=performance.now();
+  if($('crop').value==='auto'&&zone<0&&$('grid').hidden&&now>=nextSample){
+    nextSample=now+500;
+    const found=detectEdges(img);
+    const similar=(a,b)=>a===b||!!(a&&b&&a.h===b.h&&Math.abs(a.y-b.y)<=img.height/120);
+    if(similar(found,crop)){hits=0}
+    else{
+      hits=similar(found,candidate)?hits+1:1;
+      candidate=found;
+      if(hits>=3){crop=found;hits=0}
+    }
+  }
+  return crop||{x:0,y:0,w:img.width,h:img.height};
+}
+function full(){zone=-1;$('grid').hidden=true;$('crop').disabled=false;$('local').textContent='局部查看'}
 for(let i=0;i<9;i++){
   const cell=document.createElement('button');cell.textContent=i+1;
   cell.onclick=()=>{zone=i;$('grid').hidden=true};$('grid').append(cell);
 }
 $('local').onclick=()=>{
   if(zone>=0||!$('grid').hidden){full();return}
+  hits=0;$('crop').disabled=true;
   $('grid').hidden=false;$('local').textContent='返回全图';
 };
-function blank(){epoch++;running=false;full();$('image').width=800;$('image').height=600}
+function blank(){epoch++;running=false;resetCrop();$('image').width=800;$('image').height=600}
 async function live(token){
   if(token!==epoch)return;
   try{
@@ -78,9 +131,16 @@ async function live(token){
     const img=await createImageBitmap(await r.blob());
     try{
       if(token!==epoch)return;
-      const canvas=$('image'), cols=zone<0?1:3, w=img.width/cols,h=img.height/cols;
-      const x=zone<0?0:zone%3*w,y=zone<0?0:Math.floor(zone/3)*h;
-      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;$('view').style.width=`min(100%,${60*w/h}vh)`}
+      const canvas=$('image'), rect=previewRect(img);
+      let {x,y,w,h}=rect;
+      if(zone>=0){
+        const col=zone%3,row=Math.floor(zone/3);
+        const dx=Math.round(col*w/3),dy=Math.round(row*h/3);
+        x+=dx;y+=dy;
+        w=Math.round((col+1)*w/3)-dx;h=Math.round((row+1)*h/3)-dy;
+      }
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;$('view').style.setProperty('--ratio',w/h)}
+      $('pixels').textContent=`${w}×${h}`;
       canvas.getContext('2d').drawImage(img,x,y,w,h,0,0,w,h);
       if($('notice').textContent==='等待相机出图')note('');
     }finally{img.close()}
@@ -89,6 +149,7 @@ async function live(token){
 }
 async function exposure(data){
   const v=await api(data?'controls':'camera/controls',data);
+  if(data){resetCrop();live(++epoch)}
   for(const c of v.controls){const el=$(c.name);el.min=c.min??'';el.max=c.max??'';el.step=c.step;el.value=c.value??''}
 }
 async function scan(s){
@@ -98,7 +159,7 @@ async function scan(s){
 }
 async function openCamera(){
   if(!$('device').value)await scan({});if(!$('device').value)return;
-  await api('start',{path:$('device').value,quality:$('size').value});full();running=true;live(++epoch);await exposure();
+  await api('start',{path:$('device').value,quality:$('size').value});resetCrop();running=true;live(++epoch);await exposure();
 }
 async function enter(id){
   sessionStorage.setItem('machine',id);
