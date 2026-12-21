@@ -1,13 +1,18 @@
 """出厂相机调试和手动硬件检测。"""
 import argparse
+from datetime import datetime
 import fcntl
 from hashlib import sha256
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import threading
 import time
+
+if __name__ == '__main__' and os.geteuid() != 0:
+    raise SystemExit('请在项目目录执行 bash install.sh --start，由系统服务启动网页。')
 
 import cv2
 import numpy as np
@@ -243,9 +248,15 @@ def frame():
     return jsonify(path=str(path.relative_to(ROOT)))
 
 
+def video_path(name):
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    safe = re.sub(r'[^\w\u4e00-\u9fff-]', '_', (name or '').strip())[:40].strip('_-') or '录像'
+    return ROOT / 'video' / f'{stamp}_{safe}.mp4'
+
+
 class Recording:
-    def __init__(self, source):
-        self.path = ROOT / 'video' / f'{time.time_ns()}.mp4'
+    def __init__(self, source, name=''):
+        self.path = video_path(name)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.done = threading.Event()
         self.error = ''
@@ -301,7 +312,8 @@ def record_start():
             return conflict()
         if not stream or not stream.running or not stream.snapshot():
             return jsonify(error='请等待相机出图'), 409
-        recording = Recording(stream)
+        name = (request.get_json(silent=True) or {}).get('name', '')
+        recording = Recording(stream, name)
     return jsonify(ok=True)
 
 
