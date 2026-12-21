@@ -50,7 +50,44 @@ def headers(response):
     return response
 
 
+last_use = None
+
+
+def expire_idle():
+    global closing, last_use
+    opened = time.monotonic()
+    while True:
+        time.sleep(1)
+        with lock:
+            if closing:
+                return
+            if check and check.is_alive():
+                last_use = time.monotonic()
+                continue
+            now = time.monotonic()
+            if recording and recording.thread.is_alive():
+                if now - max(last_use or opened, recording.start) < 60:
+                    continue
+            elif now - (last_use or opened) < (120 if last_use is None else 10):
+                continue
+            closing = True
+        os.kill(os.getpid(), signal.SIGTERM)
+        return
+
+
+@app.before_request
+def activity():
+    global last_use
+    if request.endpoint in ('index', 'start', 'stop', 'record_start', 'record_stop', 'recheck') or (
+            request.endpoint == 'status' and request.headers.get('X-X5-Preview') == '1'):
+        with lock:
+            if closing:
+                return jsonify(error='调试服务正在退出'), 409
+            last_use = time.monotonic()
+
+
 @app.get('/')
+@app.get('/camera')
 @app.get('/portal', strict_slashes=False)
 def index():
     return render_template('portal.html')
@@ -168,7 +205,9 @@ def open_stream(device, size, values=None, auto=False):
     except Exception:
         current.stop()
         raise
+    global last_use
     stream = current
+    last_use = time.monotonic()
 
 
 @app.errorhandler(RuntimeError)
@@ -341,12 +380,17 @@ if __name__ == '__main__':
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         signal.signal(signal.SIGTERM, shutdown)
         try:
+            threading.Thread(target=expire_idle, name='idle', daemon=True).start()
             app.run(host=args.host, port=args.port, threaded=True, use_reloader=False)
         finally:
             with lock:
                 closing = True
-                if recording and recording.thread.is_alive():
-                    recording.finish()
-                close_stream()
-                if check and check.is_alive():
-                    check.join()
+                try:
+                    if recording and recording.thread.is_alive():
+                        recording.finish()
+                        if recording.error:
+                            app.logger.error('录像收尾失败：%s', recording.error)
+                finally:
+                    close_stream()
+            if check and check.is_alive():
+                check.join()

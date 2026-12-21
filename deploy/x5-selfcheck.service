@@ -1,7 +1,7 @@
 [Unit]
 Description=X5 首次开机硬件自检
 After=local-fs.target
-ConditionPathExists=!/var/lib/x5-check/completed
+ConditionPathExists=!/var/lib/x5-check/passed-v2
 Before=x5-check.service
 
 [Service]

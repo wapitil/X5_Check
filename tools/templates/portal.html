@@ -250,6 +250,7 @@ const routes={start:'camera/start',stop:'camera/stop',controls:'camera/controls'
 async function api(key,data){
   const post=routes[key], opts=post?{method:'POST',mode:'same-origin',redirect:'error',headers:{'X-X5-Action':key}}:{};
   if(data){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}
+  if(key==='camera/status'&&!$('work').hidden&&(running||recording))opts.headers={'X-X5-Preview':'1'};
   const r=await fetch('/api/'+(post||key),opts), v=await r.json();
   if(!r.ok)throw Error(v.error||'请求失败');return v;
 }
@@ -465,7 +466,9 @@ async function poll(){
   }catch(err){note('无法连接服务，请检查网络')}
   setTimeout(poll,1000);
 }
-buttons();applyView();poll();
+buttons();applyView();
+if(location.pathname==='/camera')$('camcard').click();
+poll();
 </script>
 </body>
 </html>

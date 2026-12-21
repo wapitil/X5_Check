@@ -1,4 +1,5 @@
-"""首次开机自检；完成与检测结果分开记录。"""
+"""离线自检。只有开机轮次通过后才写入持久标记。"""
+from contextlib import ExitStack
 import fcntl
 import json
 import os
@@ -9,8 +10,18 @@ import sys
 import time
 
 STATE = Path('/var/lib/x5-check')
-DONE = STATE / 'completed'
+PASSED = STATE / 'passed-v2'
+PHOTO = STATE / 'test.jpg'
 RED, GREEN, BLUE, ALARM = 11, 13, 19, 15
+
+
+def publish(tmp, path):
+    tmp.replace(path)
+    fd = os.open(STATE, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def save(path, data):
@@ -19,7 +30,7 @@ def save(path, data):
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.flush()
         os.fsync(f.fileno())
-    tmp.replace(path)
+    publish(tmp, path)
 
 
 def probe(device):
@@ -32,6 +43,18 @@ def probe(device):
             for _ in range(5):
                 ok, frame = cap.read()
                 if ok and frame is not None and frame.size and frame.ndim == 3 and frame.shape[2] == 3:
+                    tmp = PHOTO.with_name('test.tmp.jpg')
+                    ok, encoded = cv2.imencode('.jpg', frame)
+                    if not ok:
+                        raise RuntimeError('测试照编码失败')
+                    with tmp.open('wb') as f:
+                        f.write(encoded.tobytes())
+                        f.flush()
+                        os.fsync(f.fileno())
+                    decoded = cv2.imread(str(tmp), cv2.IMREAD_COLOR)
+                    if decoded is None or decoded.shape != frame.shape:
+                        raise RuntimeError('测试照回读失败')
+                    publish(tmp, PHOTO)
                     return 0
         return 1
     finally:
@@ -79,39 +102,44 @@ def changed(gpio, pin):
 
 def run(report):
     import Hobot.GPIO as gpio
-    import cv2  # 提前发现缺失的依赖，避免误记为相机未通过
-    gpio.setwarnings(False)
-    gpio.setmode(gpio.BOARD)
-    try:
-        for pin in (RED, GREEN, BLUE):
-            gpio.setup(pin, gpio.OUT, initial=gpio.HIGH)
-        gpio.setup(ALARM, gpio.OUT, initial=gpio.LOW)
+    with ExitStack() as cleanup:
+        gpio.setwarnings(False)
+        gpio.setmode(gpio.BOARD)
+        cleanup.callback(gpio.cleanup)
+        for pin in (RED, GREEN, BLUE, ALARM):
+            off = gpio.LOW if pin == ALARM else gpio.HIGH
+            gpio.setup(pin, gpio.OUT, initial=off)
+            cleanup.callback(gpio.output, pin, off)
         for pin in (3, 5):
             gpio.setup(pin, gpio.IN)
         for pin in (RED, GREEN, BLUE):
             light(gpio, pin, 3)
         report['rgb'] = '已演示（无回读）'
-        time.sleep(1)
         try:
             gpio.output(ALARM, gpio.HIGH)
             time.sleep(0.8)
         finally:
             gpio.output(ALARM, gpio.LOW)
         report['alarm'] = '已输出（无回读）'
-        time.sleep(1)
         for name, pin in [('start', 3), ('stop', 5)]:
             print('等待光电变化', name, flush=True)
             report[name] = changed(gpio, pin)
             if report[name]:
-                light(gpio, GREEN, 1)
-            else:
-                time.sleep(1)
-        report['camera'] = camera()
-        for _ in range(3):
-            light(gpio, GREEN if report['camera'] else RED, 0.25)
-            time.sleep(0.25)
-    finally:
-        gpio.cleanup()
+                light(gpio, GREEN, 2)
+        try:
+            report['camera'] = camera()
+        except InterruptedError:
+            raise
+        except Exception:
+            light(gpio, RED, 5)
+            raise
+        if report['camera']:
+            report['photo'] = str(PHOTO)
+            for _ in range(5):
+                light(gpio, GREEN, 0.25)
+                time.sleep(0.25)
+        else:
+            light(gpio, RED, 5)
 
 
 def interrupt(signum, frame):
@@ -119,18 +147,25 @@ def interrupt(signum, frame):
 
 
 def main():
+    manual = sys.argv[1:] == ['--manual']
+    if sys.argv[1:] and not manual:
+        raise SystemExit('未知自检参数')
     with open('/run/x5-check.lock', 'a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if DONE.exists():
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit('网页或自检正在使用设备，请待其退出后再试')
+        if not manual and PASSED.exists():
             return
         signal.signal(signal.SIGTERM, interrupt)
-        run_round()
+        if not run_round(boot=not manual):
+            raise SystemExit('自检未通过，请查看 /var/lib/x5-check/result.json')
 
 
-def run_round():
-    """调用方持有设备锁。手动检测不受开机标记限制。"""
+def run_round(boot=False):
+    """调用方持有设备锁。网页和命令行重测只更新本轮报告与照片。"""
     STATE.mkdir(parents=True, exist_ok=True)
-    report = {'completed': False, 'started': time.time()}
+    report = {'boot': boot, 'completed': False, 'started': time.time(), 'photo': None}
     save(STATE / 'result.json', report)
     try:
         run(report)
@@ -138,11 +173,13 @@ def run_round():
         report['error'] = repr(exc)
         save(STATE / 'result.json', report)
         raise
-    report.update(completed=True, finished=time.time(),
-                  inputs_camera_ok=bool(report['start'] and report['stop'] and report['camera']))
+    passed = bool(report['start'] and report['stop'] and report['camera'])
+    report.update(completed=True, finished=time.time(), inputs_camera_ok=passed)
     save(STATE / 'result.json', report)
+    if boot and passed:
+        save(PASSED, report['finished'])
     print(json.dumps(report, ensure_ascii=False))
-    save(DONE, report['finished'])
+    return passed
 
 
 if __name__ == '__main__':
