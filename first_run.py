@@ -23,10 +23,10 @@ from tools.camera import (RawMjpegStream, apply_controls_subset, clamp_ctrl, ctr
                           mjpg_modes, pick_mode, read_ctrl, run_v4l2)
 from tools.progress import preferred_device, remember_camera_device
 from tools import network
-from tools.boot import MODE, mode_state
+from tools.boot import mode_state, prepare
 from tools.selfcheck import PASSED, PENDING
 from tools.selfcheck import STATE as CHECK_STATE
-from tools.selfcheck import STEPS, run_round, save
+from tools.selfcheck import STEPS, run_round
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / 'tools/templates'
@@ -99,10 +99,9 @@ def activity():
 @app.get('/camera')
 @app.get('/portal', strict_slashes=False)
 def index():
-    conf = network.read_conf()
-    kind, _ = network.current_wifi(conf.get('WIFI_IFACE', 'wlan0'))
+    kind, _ = network.current_wifi(network.IFACE_DEFAULT)
     return render_template('portal.html', mode=kind or mode_state().get('mode', 'ap'),
-                           hotspot=conf.get('AP_SSID', 'X5-CHECK'), port=PORT)
+                           hotspot=network.hotspot_name(), port=PORT)
 
 
 def enable_services():
@@ -135,23 +134,12 @@ def switch_mode():
     with lock:
         if busy() or stream is not None or PASSED.exists() or PENDING.exists():
             return jsonify(error='请先停止检测、录像和预览，出厂验证期间不可切换'), 409
-        conf = network.read_conf()
-        kind, uuid = network.current_wifi(conf.get('WIFI_IFACE', 'wlan0'))
+        kind, _ = network.current_wifi(network.IFACE_DEFAULT)
         state = mode_state()
         if target == (kind or state.get('mode', 'ap')):
             return jsonify(error='模式已变化，请刷新页面'), 409
-        if target == 'ap':
-            if not 8 <= len(conf.get('AP_PASSWORD', '')) <= 63 or not conf.get('AP_SSID'):
-                return jsonify(error='请检查检测热点配置'), 409
-            if kind == 'wifi':
-                state['uuid'] = uuid
-        else:
-            state['uuid'] = network.saved_wifi(state.get('uuid'), conf.get('FACTORY_SSID'))
-            if not state['uuid']:
-                return jsonify(error='未找到已保存的 WiFi，保持当前热点'), 409
-        CHECK_STATE.mkdir(parents=True, exist_ok=True)
         enable_services()
-        save(MODE, dict(state, mode=target))
+        prepare(target)
         schedule_reboot()
     return jsonify(ok=True)
 
@@ -234,19 +222,8 @@ def check_pass():
         if not (r.get('completed') and r.get('rgb') and r.get('alarm') and r.get('start') is True
                 and r.get('stop') is True and r.get('camera')):
             return jsonify(error='硬件检测未全部通过，无法出厂'), 409
-        conf = network.read_conf()
-        ssid = conf.get('FACTORY_SSID', '')
-        password = conf.get('FACTORY_PASSWORD', '')
-        if not ssid or not password:
-            return jsonify(error='未配置出厂 WiFi，请填写 deploy/factory_wifi.conf'), 409
         enable_services()
-        code, _ = network.configure_factory(conf.get('WIFI_IFACE', 'wlan0'), ssid, password)
-        if code != 0:
-            return jsonify(error='写入出厂 WiFi 失败，请检查配置'), 500
-        try:
-            save(PENDING, time.time())
-        except OSError as exc:
-            return jsonify(error=f'写入待验证标记失败：{exc}'), 500
+        prepare('wifi', verify=True)
         schedule_reboot()
     return jsonify(ok=True)
 

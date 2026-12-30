@@ -52,26 +52,31 @@ def mode_state():
     return json.loads(MODE.read_text()) if MODE.exists() else {}
 
 
+def prepare(mode, install=False, verify=False):
+    STATE.mkdir(parents=True, exist_ok=True)
+    if PASSED.exists() or PENDING.exists():
+        return
+    uuid = network.select_mode(mode, install=install, verify=verify)
+    if verify:
+        save(PENDING, {'uuid': uuid})
+    else:
+        save(MODE, {'mode': mode, 'uuid': uuid})
+
+
 def main():
     STATE.mkdir(parents=True, exist_ok=True)
     if PASSED.exists():
         return 0
-    conf = network.read_conf()
-    iface = conf.get('WIFI_IFACE', 'wlan0')
+    iface = network.IFACE_DEFAULT
     state = mode_state()
     if not PENDING.exists() and state.get('mode') == 'wifi':
-        uuid = network.saved_wifi(state.get('uuid'), conf.get('FACTORY_SSID'))
-        if not uuid:
-            print('未找到原 WiFi 连接', file=sys.stderr)
-            return 1
-        if network.current_wifi(iface) == ('wifi', uuid):
-            return 0
-        code, _ = network.nmcli('connection', 'up', 'uuid', uuid, 'ifname', iface, timeout=35)
-        return int(code != 0)
+        return 0
     gpio = gpio_setup() if PENDING.exists() else None
     try:
         if PENDING.exists():
-            if network.wait_factory(iface):
+            pending = json.loads(PENDING.read_text())
+            expected = pending.get('uuid') if isinstance(pending, dict) else network.profile('x5-factory')
+            if network.wait_factory(iface, expected):
                 save(PASSED, time.time())
                 PENDING.unlink(missing_ok=True)
                 flash(gpio, GREEN, 3)
@@ -79,19 +84,16 @@ def main():
             if gpio is not None:
                 light(gpio, RED, 5)
                 beep(gpio)
-            save(MODE, dict(state, mode='ap'))
+            network.select_mode('ap')
+            save(MODE, {'mode': 'ap'})
             PENDING.unlink(missing_ok=True)
-        if not state.get('uuid'):
-            kind, uuid = network.current_wifi(iface)
-            if kind == 'wifi':
-                save(MODE, {'mode': 'ap', 'uuid': uuid})
         if not shutil.which('dnsmasq'):
             print('警告：系统没有 dnsmasq，热点可能连上但分不到 IP', file=sys.stderr, flush=True)
-        ok, out = network.setup_ap(iface, conf.get('AP_SSID', 'X5-CHECK'), conf.get('AP_PASSWORD', ''))
+        ok, out = network.setup_ap(iface)
         if not ok:
             print('检测热点启动失败：', out, file=sys.stderr, flush=True)
             return 1
-        print('检测热点已启动：', conf.get('AP_SSID', 'X5-CHECK'),
+        print('检测热点已启动：', network.hotspot_name(),
               '地址', network.net_state(iface)['ip'], flush=True)
         return 0
     finally:

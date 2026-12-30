@@ -125,6 +125,14 @@ for unit in "$web" "$boot"; do
     fi
 done
 if (( reload )); then ctl daemon-reload; fi
+if [[ ! -e $APP_DIR/deploy/factory_wifi.conf ]]; then
+    install -m 600 "$APP_DIR/deploy/factory_wifi.conf.example" "$APP_DIR/deploy/factory_wifi.conf"
+fi
+ctl enable --now NetworkManager.service
+(
+    cd "$APP_DIR"
+    "${sudo_cmd[@]}" /usr/bin/python3 -c 'from tools.boot import prepare, mode_state; prepare(mode_state().get("mode", "ap"), install=True)'
+)
 for unit in "$boot" "$web"; do
     if [[ $(systemctl is-enabled "$unit") != enabled ]]; then ctl enable "$unit"; fi
 done
