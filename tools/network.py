@@ -100,12 +100,17 @@ def wait_factory(iface, timeout=35):
 def setup_ap(iface, ssid, password, address="192.168.4.1/24"):
     if shutil.which("rfkill"):
         subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True)
+    # 客户 WiFi 连接保持 autoconnect，会与热点争抢 wlan0；起热点前先清掉。
+    nmcli("connection", "down", "x5-factory")
+    nmcli("connection", "delete", "x5-factory")
     nmcli("connection", "down", "x5-ap")
     nmcli("connection", "delete", "x5-ap")
     code, out = nmcli(
         "connection", "add", "type", "wifi", "con-name", "x5-ap",
         "ifname", iface, "ssid", ssid, "wifi.mode", "ap",
+        "wifi.band", "bg", "wifi.channel", "6",
         "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password,
+        "wifi-sec.proto", "rsn", "wifi-sec.pairwise", "ccmp", "wifi-sec.group", "ccmp",
         "ipv4.method", "shared", "ipv4.addresses", address,
         "connection.autoconnect", "no",
     )

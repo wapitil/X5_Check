@@ -61,7 +61,11 @@ def main():
                 light(gpio, RED, 5)
                 beep(gpio)
             PENDING.unlink(missing_ok=True)
-        network.setup_ap(iface, conf.get('AP_SSID', 'X5-CHECK'), conf.get('AP_PASSWORD', ''))
+        ok, out = network.setup_ap(iface, conf.get('AP_SSID', 'X5-CHECK'), conf.get('AP_PASSWORD', ''))
+        if not ok:
+            print('检测热点启动失败：', out, file=sys.stderr, flush=True)
+            return 1
+        print('检测热点已启动：', conf.get('AP_SSID', 'X5-CHECK'), flush=True)
         return 0
     finally:
         if gpio is not None:
