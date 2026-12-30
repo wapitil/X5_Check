@@ -59,9 +59,9 @@ def prepare(mode, install=False, verify=False):
     STATE.mkdir(parents=True, exist_ok=True)
     if PASSED.exists() or PENDING.exists():
         return
-    uuid = network.select_mode(mode, install=install, verify=verify)
+    uuid, ssid = network.select_mode(mode, install=install)
     if verify:
-        save(PENDING, {'uuid': uuid})
+        save(PENDING, {'ssid': ssid})
     else:
         save(MODE, {'mode': mode, 'uuid': uuid})
 
@@ -73,20 +73,9 @@ def prepare_master():
     for path in records:
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise RuntimeError(f'记录路径异常：{path.name}')
-    ap = network.ensure_ap(network.IFACE_DEFAULT)
-    ssid = network.read_conf().get('FACTORY_SSID') or 'WXKJ-5G'
-    wifi = network.saved_wifi('', ssid)
-    factory = network.profile('x5-factory')
-    if factory and network.nmcli('-g', '802-11-wireless.ssid', 'connection', 'show',
-                                 'uuid', factory) == (0, ssid):
-        wifi = factory
-    if not wifi:
-        raise RuntimeError('请先在系统中保存客户 WiFi，再制作母卡')
+    wifi, _ = network.select_mode('ap', require_wifi=True)
     subprocess.run(['/usr/bin/systemctl', 'enable', 'NetworkManager.service', 'x5-check.service'],
                    check=True, timeout=15)
-    network.change('modify', 'uuid', ap, 'connection.autoconnect', 'yes',
-                   'connection.autoconnect-priority', '999')
-    network.change('modify', 'uuid', wifi, 'connection.autoconnect', 'no')
     save(MODE, {'mode': 'ap', 'uuid': wifi})
     for path in records:
         path.unlink(missing_ok=True)
@@ -121,8 +110,10 @@ def main():
     try:
         if PENDING.exists():
             pending = json.loads(PENDING.read_text())
-            expected = pending.get('uuid') if isinstance(pending, dict) else network.profile('x5-factory')
-            if network.wait_factory(iface, expected):
+            expected = pending.get('ssid') if isinstance(pending, dict) else ''
+            if not expected and isinstance(pending, dict):
+                expected = network.wifi_ssid(pending.get('uuid'))
+            if expected and network.wait_factory(iface, expected):
                 save(PASSED, time.time())
                 PENDING.unlink(missing_ok=True)
                 flash(gpio, GREEN, 3)

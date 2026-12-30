@@ -338,7 +338,7 @@ function buttons(){
   $('stopCheck').hidden=!checking;$('stopCheck').disabled=!ready;
   $('pass').hidden=passed||wifiPending;$('pass').disabled=!ready||checking;
   $('passedTag').hidden=!(passed||wifiPending);
-  $('passedTag').querySelector('span').textContent=wifiPending?'正在写入出厂 WiFi，设备重启验证…':'已通过 · 下次开机自动连接 WiFi';
+  $('passedTag').querySelector('span').textContent=wifiPending?'设备将重启验证 WiFi，成功后绿灯闪三次':'已通过 · 下次开机自动连接 WiFi';
 }
 function action(fn){return async e=>{
   e.preventDefault();if(pending)return;

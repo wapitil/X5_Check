@@ -118,9 +118,6 @@ fi
 if [[ -z ${PORT:-} && -f $units/$web ]]; then PORT=$(web_port); fi
 PORT=${PORT:-8088}
 [[ $PORT =~ ^[1-9][0-9]{0,4}$ && $PORT -le 65535 && $APP_DIR =~ ^/[a-zA-Z0-9_./-]+$ ]] || { echo '请检查端口和项目路径'; exit 2; }
-if [[ ! -e $APP_DIR/deploy/factory_wifi.conf ]]; then
-    install -m 600 "$APP_DIR/deploy/factory_wifi.conf.example" "$APP_DIR/deploy/factory_wifi.conf"
-fi
 ctl enable --now NetworkManager.service
 (
     cd "$APP_DIR"

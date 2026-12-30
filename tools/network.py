@@ -1,13 +1,13 @@
 """查询网络状态，配置检测热点与出厂 WiFi。"""
 
-from pathlib import Path
+from ipaddress import IPv4Address
 import re
 import shutil
 import subprocess
 import time
 
 IFACE_DEFAULT = "wlan0"
-CONF_PATH = Path(__file__).resolve().parent.parent / 'deploy/factory_wifi.conf'
+CUSTOMER_PROFILE = 'WXKJ-5G'
 
 
 def nmcli(*args, timeout=12):
@@ -62,20 +62,11 @@ def net_state(iface):
     }
 
 
-def read_conf():
-    conf = {}
-    try:
-        lines = CONF_PATH.read_text(encoding='utf-8').splitlines()
-    except OSError:
-        return conf
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith('#') or '=' not in line:
-            continue
-        key, value = line.split('=', 1)
-        if key.strip() in ('FACTORY_SSID', 'FACTORY_PASSWORD'):
-            conf[key.strip()] = value.strip()
-    return conf
+def wifi_ssid(uuid):
+    if not uuid:
+        return ''
+    code, ssid = nmcli('-e', 'no', '-g', '802-11-wireless.ssid', 'connection', 'show', 'uuid', uuid, timeout=3)
+    return ssid if not code else ''
 
 
 def profile(name):
@@ -121,45 +112,47 @@ def ensure_ap(iface, prompt=False):
     return profile('x5-ap')
 
 
-def customer(conf, refresh=False):
-    ssid = conf.get('FACTORY_SSID', '')
-    password = conf.get('FACTORY_PASSWORD', '')
-    if not ssid:
-        raise RuntimeError('未配置客户 WiFi 名称')
-    uuid = profile('x5-factory')
-    if password and (not uuid or refresh):
-        args = ('modify', 'uuid', uuid, 'wifi.ssid', ssid) if uuid else (
-            'add', 'type', 'wifi', 'con-name', 'x5-factory', 'ifname', IFACE_DEFAULT,
-            'ssid', ssid, 'connection.autoconnect', 'no')
-        change(*args, 'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password,
-               'connection.autoconnect-priority', '999', 'ipv4.method', 'auto')
-        return profile('x5-factory')
-    if uuid and nmcli('-g', '802-11-wireless.ssid', 'connection', 'show', 'uuid', uuid) == (0, ssid):
-        return uuid
-    return saved_wifi('', ssid)
-
-
-def select_mode(mode, install=False, verify=False):
-    conf = read_conf()
+def select_mode(mode, install=False, require_wifi=False):
     ap = ensure_ap(IFACE_DEFAULT, prompt=install)
-    wifi = customer(conf, refresh=install or verify)
-    if mode == 'wifi' and not wifi:
-        raise RuntimeError('未保存客户 WiFi，请填写 factory_wifi.conf 后重试')
+    wifi = profile(CUSTOMER_PROFILE)
+    ssid = wifi_ssid(wifi)
+    if wifi:
+        code, kind = nmcli('-g', '802-11-wireless.mode', 'connection', 'show', 'uuid', wifi)
+        if code or kind not in ('', 'infrastructure') or not ssid:
+            wifi = ssid = ''
+    if (mode == 'wifi' or require_wifi) and not wifi:
+        raise RuntimeError(f'请先在系统中保存名为 {CUSTOMER_PROFILE} 的客户 WiFi 连接')
     if wifi:
         change('modify', 'uuid', wifi, 'connection.autoconnect', 'yes' if mode == 'wifi' else 'no',
                'connection.autoconnect-priority', '999')
+        legacy = profile('x5-factory')
+        if legacy and legacy != wifi and wifi_ssid(legacy) == ssid:
+            change('modify', 'uuid', legacy, 'connection.autoconnect', 'no')
     change('modify', 'uuid', ap, 'connection.autoconnect', 'yes' if mode == 'ap' else 'no',
            'connection.autoconnect-priority', '999')
-    return wifi
+    return wifi, ssid
 
 
 def wait_factory(iface, expected, timeout=35):
     deadline = time.monotonic() + timeout
+    reason = '尚未连接'
     while time.monotonic() < deadline:
         code, status = nmcli('-g', 'GENERAL.STATE', 'device', 'show', iface, timeout=3)
-        if not code and status.startswith('100 ') and expected and current_wifi(iface) == ('wifi', expected) and _ip_prefix(iface)[0]:
-            return True
+        reason = f'设备状态={status}'
+        if not code and status.split()[:1] == ['100']:
+            kind, _ = current_wifi(iface)
+            code, rows = nmcli('-t', '-e', 'no', '-f', 'IN-USE,SSID', 'device', 'wifi',
+                               'list', 'ifname', iface, '--rescan', 'no', timeout=3)
+            actual = next((line[2:] for line in rows.splitlines() if line.startswith('*:')), '')
+            ip = _ip_prefix(iface)[0]
+            reason = f'模式={kind} 实际SSID={actual!r} IPv4={ip} 查询状态={code}'
+            if not code and kind == 'wifi' and expected and actual == expected and ip:
+                addr = IPv4Address(ip)
+                if not (addr.is_link_local or addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_reserved):
+                    print(f'出厂 WiFi 验证通过：{reason}', flush=True)
+                    return True
         time.sleep(0.5)
+    print(f'出厂 WiFi 验证超时：目标SSID={expected!r} {reason}', flush=True)
     return False
 
 
@@ -173,25 +166,6 @@ def current_wifi(iface):
     if code:
         return '', ''
     return ('ap' if mode == 'ap' else 'wifi'), uuid
-
-
-def saved_wifi(uuid, ssid):
-    code, rows = nmcli('-t', '-f', 'UUID,TYPE', 'connection', 'show')
-    if code:
-        return ''
-    fallback = ''
-    for row in rows.splitlines():
-        key, _, kind = row.partition(':')
-        if kind not in ('wifi', '802-11-wireless'):
-            continue
-        code, mode = nmcli('-g', '802-11-wireless.mode', 'connection', 'show', 'uuid', key)
-        if code or mode not in ('', 'infrastructure'):
-            continue
-        if key == uuid:
-            return key
-        if ssid and nmcli('-g', '802-11-wireless.ssid', 'connection', 'show', 'uuid', key) == (0, ssid):
-            fallback = key
-    return fallback
 
 
 def setup_ap(iface):
