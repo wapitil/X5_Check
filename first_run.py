@@ -127,20 +127,15 @@ def schedule_reboot():
 
 @app.post('/api/master/prepare')
 def master_prepare():
-    global closing
-    if request.get_json(silent=True) != {'confirm': 'PREPARE_MASTER_AND_POWEROFF'}:
+    if request.get_json(silent=True) != {'confirm': 'PREPARE_MASTER_AND_REBOOT'}:
         return jsonify(error='请确认母卡初始化'), 400
     with lock:
         if busy() or stream is not None or PENDING.exists() or PASSED.exists():
             return jsonify(error='请先停止检测、预览和录像，出厂验证期间不可操作'), 409
         if os.getenv('X5_NO_REBOOT'):
-            return jsonify(error='当前禁止关机，未执行初始化'), 409
+            return jsonify(error='当前禁止重启，未执行初始化'), 409
         prepare_master()
-        try:
-            subprocess.run(['/usr/bin/systemctl', '--no-block', 'poweroff'], check=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return jsonify(error='已完成初始化，但关机请求失败，请手动关机'), 500
-        closing = True
+        schedule_reboot()
     return jsonify(ok=True)
 
 

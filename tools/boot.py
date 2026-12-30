@@ -102,10 +102,10 @@ def master_console():
         raise SystemExit('需要本机管理员交互终端')
     with open('/run/x5-check.lock', 'a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if input('清除出厂标记、待验证标记、检测报告、测试照并关机。输入 MASTER 确认：') != 'MASTER':
+        if input('清除出厂标记、待验证标记、检测报告、测试照并重启进入 AP 模式。输入 MASTER 确认：') != 'MASTER':
             return 1
         prepare_master()
-        subprocess.run(['/usr/bin/systemctl', '--no-block', 'poweroff'], check=True)
+        subprocess.run(['/usr/bin/systemctl', '--no-block', 'reboot'], check=True)
     return 0
 
 
