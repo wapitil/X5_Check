@@ -91,25 +91,22 @@ PY
         ctl disable --now "$boot" "$web" 2>/dev/null || true
         "${sudo_cmd[@]}" rm -f "$units/$boot" "$units/$web" "$units/$old"
         ctl daemon-reload; exit 0 ;;
-    --no-deps|--deps-only|install) ;;
-    *) echo '用法：bash install.sh [--check|--camera|--deps-only|--no-deps|--start|--restart|--stop|--status|--disable|--uninstall]'; exit 2 ;;
+    install) ;;
+    *) echo '用法：bash install.sh [--check|--camera|--start|--restart|--stop|--status|--disable|--uninstall]'; exit 2 ;;
 esac
-if [[ ${1:-} != --no-deps ]]; then
-    if [[ ! -x /usr/bin/python3 ]]; then
-        "${sudo_cmd[@]}" apt-get install -y --no-install-recommends python3
-    fi
-    missing=()
-    for pair in flask:python3-flask cv2:python3-opencv numpy:python3-numpy; do
-        "${sudo_cmd[@]}" /usr/bin/python3 -I -c "import ${pair%%:*}" 2>/dev/null || missing+=("${pair#*:}")
-    done
-    command -v v4l2-ctl >/dev/null || missing+=(v4l-utils)
-    command -v ffmpeg >/dev/null || missing+=(ffmpeg)
-    if (( ${#missing[@]} )); then
-        "${sudo_cmd[@]}" apt-get install -y --no-install-recommends "${missing[@]}"
-    fi
-    "${sudo_cmd[@]}" /usr/bin/python3 -I -c 'import cv2, flask, numpy, Hobot.GPIO'
-    [[ ${1:-} != --deps-only ]] || exit 0
+if [[ ! -x /usr/bin/python3 ]]; then
+    "${sudo_cmd[@]}" apt-get install -y --no-install-recommends python3
 fi
+missing=()
+for pair in flask:python3-flask cv2:python3-opencv numpy:python3-numpy; do
+    "${sudo_cmd[@]}" /usr/bin/python3 -I -c "import ${pair%%:*}" 2>/dev/null || missing+=("${pair#*:}")
+done
+command -v v4l2-ctl >/dev/null || missing+=(v4l-utils)
+command -v ffmpeg >/dev/null || missing+=(ffmpeg)
+if (( ${#missing[@]} )); then
+    "${sudo_cmd[@]}" apt-get install -y --no-install-recommends "${missing[@]}"
+fi
+"${sudo_cmd[@]}" /usr/bin/python3 -I -c 'import cv2, flask, numpy, Hobot.GPIO'
 if [[ -z ${PORT:-} && -f $units/$web ]]; then PORT=$(web_port); fi
 PORT=${PORT:-8088}
 [[ $PORT =~ ^[1-9][0-9]{0,4}$ && $PORT -le 65535 && $APP_DIR =~ ^/[a-zA-Z0-9_./-]+$ ]] || { echo '请检查端口和项目路径'; exit 2; }
