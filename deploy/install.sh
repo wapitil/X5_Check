@@ -2,12 +2,19 @@
 set -euo pipefail
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 web=x5-check.service
-boot=x5-boot.service
-old=x5-selfcheck.service
+legacy=(x5-boot.service x5-selfcheck.service)
 units=/etc/systemd/system
 sudo_cmd=()
 if (( EUID != 0 )); then sudo_cmd=(sudo); fi
 ctl() { "${sudo_cmd[@]}" systemctl "$@"; }
+remove_legacy() {
+    local unit
+    for unit in "${legacy[@]}"; do
+        [[ -f $units/$unit ]] || continue
+        ctl disable --now "$unit"
+        "${sudo_cmd[@]}" rm -f "$units/$unit"
+    done
+}
 web_port() {
     local env
     env=$(systemctl show "$web" -p Environment --value) || return 1
@@ -81,15 +88,16 @@ PY
     --stop) ctl stop "$web"; exit 0 ;;
     --disable) ctl disable --now "$web"; exit 0 ;;
     --status)
-        systemctl show "$boot" "$web" -p Id -p ActiveState -p Result -p UnitFileState
+        systemctl show "$web" -p Id -p ActiveState -p Result -p UnitFileState
         if systemctl is-active --quiet "$web"; then
             port=$(web_port)
             show_urls "$port" '服务已运行，配置地址'
         fi
         exit 0 ;;
     --uninstall)
-        ctl disable --now "$boot" "$web" 2>/dev/null || true
-        "${sudo_cmd[@]}" rm -f "$units/$boot" "$units/$web" "$units/$old"
+        remove_legacy
+        ctl disable --now "$web" 2>/dev/null || true
+        "${sudo_cmd[@]}" rm -f "$units/$web"
         ctl daemon-reload; exit 0 ;;
     install) ;;
     *) echo '用法：bash install.sh [--check|--camera|--start|--restart|--stop|--status|--disable|--uninstall]'; exit 2 ;;
@@ -110,21 +118,6 @@ fi
 if [[ -z ${PORT:-} && -f $units/$web ]]; then PORT=$(web_port); fi
 PORT=${PORT:-8088}
 [[ $PORT =~ ^[1-9][0-9]{0,4}$ && $PORT -le 65535 && $APP_DIR =~ ^/[a-zA-Z0-9_./-]+$ ]] || { echo '请检查端口和项目路径'; exit 2; }
-reload=0
-if [[ -e $units/$old ]]; then
-    ctl disable --now "$old" 2>/dev/null || true
-    "${sudo_cmd[@]}" rm -f "$units/$old"
-    reload=1
-fi
-for unit in "$web" "$boot"; do
-    if ! render_unit "$unit" | cmp -s - "$units/$unit"; then
-        render_unit "$unit" | "${sudo_cmd[@]}" tee "$units/$unit" >/dev/null
-        reload=1
-    elif [[ $(systemctl show "$unit" -p NeedDaemonReload --value) == yes ]]; then
-        reload=1
-    fi
-done
-if (( reload )); then ctl daemon-reload; fi
 if [[ ! -e $APP_DIR/deploy/factory_wifi.conf ]]; then
     install -m 600 "$APP_DIR/deploy/factory_wifi.conf.example" "$APP_DIR/deploy/factory_wifi.conf"
 fi
@@ -133,8 +126,13 @@ ctl enable --now NetworkManager.service
     cd "$APP_DIR"
     "${sudo_cmd[@]}" /usr/bin/python3 -c 'from tools.boot import prepare, mode_state; prepare(mode_state().get("mode", "ap"), install=True)'
 )
-for unit in "$boot" "$web"; do
-    if [[ $(systemctl is-enabled "$unit") != enabled ]]; then ctl enable "$unit"; fi
-done
-echo '已启用开机检测模式。出厂后写入 passed-v2 则跳过检测与网页，仅自动连接 WiFi。'
-echo '单次自检：bash install.sh --check    临时相机：bash install.sh --camera'
+remove_legacy
+render_unit "$web" | "${sudo_cmd[@]}" tee "$units/$web" >/dev/null
+ctl daemon-reload
+ctl enable "$web"
+if "${sudo_cmd[@]}" test -e /var/lib/x5-check/passed-v2; then
+    ctl stop "$web"
+    echo '已出厂，检测服务不启动。'
+    exit 0
+fi
+echo '已安装 x5-check。重启板子后按保存的模式启动，首次默认 AP。'

@@ -1,6 +1,7 @@
 [Unit]
-Description=X5 相机与网络调试
-After=x5-boot.service NetworkManager.service
+Description=X5 网络与出厂检测
+After=local-fs.target NetworkManager.service
+Wants=NetworkManager.service
 ConditionPathExists=!/var/lib/x5-check/passed-v2
 
 [Install]
@@ -12,7 +13,10 @@ WorkingDirectory=__APP_DIR__
 Environment=PORT=8088
 Environment=WIFI_IFACE=wlan0
 Environment=X5_STAY=1
+TimeoutStartSec=120
+ExecStartPre=/usr/bin/python3 -u __APP_DIR__/tools/boot.py
 ExecStart=/usr/bin/python3 -u __APP_DIR__/first_run.py
+RestartSec=5
 Restart=on-failure
 KillMode=mixed
 TimeoutStopSec=135

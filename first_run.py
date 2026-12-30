@@ -105,7 +105,7 @@ def index():
 
 
 def enable_services():
-    subprocess.run(['/usr/bin/systemctl', 'enable', 'x5-boot.service', 'x5-check.service'],
+    subprocess.run(['/usr/bin/systemctl', 'enable', 'x5-check.service'],
                    check=True, timeout=15)
 
 
@@ -474,6 +474,9 @@ def shutdown(signum, frame):
 
 
 if __name__ == '__main__':
+    # 联网验证可能在本次服务启动的预处理阶段完成。
+    if PASSED.exists():
+        raise SystemExit(0)
     parser = argparse.ArgumentParser(description='相机调试与硬件检测')
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', default=PORT, type=int)
