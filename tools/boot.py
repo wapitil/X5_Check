@@ -86,15 +86,55 @@ def prepare_master():
         os.close(fd)
 
 
+def request_master_from_service():
+    """由持锁的网页服务检查设备忙闲并执行恢复，避免并发操作。"""
+    from http.client import HTTPConnection, HTTPException
+
+    pid = subprocess.check_output(['/usr/bin/systemctl', 'show', 'x5-check.service',
+                                   '-p', 'MainPID', '--value'], text=True, timeout=5).strip()
+    if not pid.isdigit() or int(pid) <= 0:
+        raise SystemExit('设备正在使用中，请等待当前操作结束后重试。')
+    env = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+    port = next((int(item[5:]) for item in env if item.startswith(b'PORT=')), 8088)
+    conn = HTTPConnection('127.0.0.1', port, timeout=60)
+    try:
+        conn.request('POST', '/api/master/prepare',
+                     json.dumps({'confirm': 'PREPARE_MASTER_AND_REBOOT'}),
+                     {'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        if response.status == 409:
+            raise SystemExit(json.loads(response.read())['error'])
+        if response.status != 200:
+            raise SystemExit(f'母卡恢复未确认（HTTP {response.status}），请查看检测服务日志。')
+        print('母卡初始化完成，即将重启进入 AP 模式。')
+    except (HTTPException, OSError):
+        raise SystemExit('未收到检测服务确认，请先检查设备是否正在重启。') from None
+    finally:
+        conn.close()
+
+
 def master_console():
     if os.geteuid() or not sys.stdin.isatty():
-        raise SystemExit('需要本机管理员交互终端')
-    with open('/run/x5-check.lock', 'a') as guard:
-        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if input('清除出厂标记、待验证标记、检测报告、测试照并重启进入 AP 模式。输入 MASTER 确认：') != 'MASTER':
-            return 1
-        prepare_master()
-        subprocess.run(['/usr/bin/systemctl', '--no-block', 'reboot'], check=True)
+        raise SystemExit('需要管理员交互终端')
+    if input('清除出厂标记、待验证标记、检测报告、测试照并重启进入 AP 模式。输入 MASTER 确认：') != 'MASTER':
+        print('已取消，未执行恢复。')
+        return 1
+    try:
+        with open('/run/x5-check.lock', 'a') as guard:
+            try:
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                request_master_from_service()
+                return 0
+            state = subprocess.check_output(['/usr/bin/systemctl', 'show', 'x5-check.service',
+                                             '-p', 'ActiveState', '--value'], text=True, timeout=5).strip()
+            if state not in ('inactive', 'failed'):
+                raise SystemExit('检测服务正在切换状态，请稍后重试。')
+            prepare_master()
+            print('母卡初始化完成，即将重启进入 AP 模式。', flush=True)
+            subprocess.run(['/usr/bin/systemctl', '--no-block', 'reboot'], check=True)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f'母卡恢复未完成：{exc}') from None
     return 0
 
 
