@@ -11,6 +11,8 @@ Type=simple
 WorkingDirectory=__APP_DIR__
 Environment=PORT=8088
 Environment=WIFI_IFACE=wlan0
+Environment=X5_STAY=1
 ExecStart=/usr/bin/python3 -u __APP_DIR__/first_run.py
+Restart=on-failure
 KillMode=mixed
 TimeoutStopSec=135

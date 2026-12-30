@@ -32,6 +32,7 @@ TEMPLATES = ROOT / 'tools/templates'
 BUILD = sha256(Path(__file__).read_bytes() + (TEMPLATES / 'portal.html').read_bytes()).hexdigest()[:12]
 app = Flask(__name__, template_folder=str(TEMPLATES))
 PORT = int(os.getenv('PORT', '8088'))
+STAY = os.getenv('X5_STAY') == '1'
 SIZES = {'2592x1944': (2592, 1944), '1080p': (1920, 1080)}
 EXPOSURE = ('exposure_time_absolute', 'gain')
 lock = threading.Lock()
@@ -59,6 +60,8 @@ last_use = None
 
 def expire_idle():
     global closing, last_use
+    if STAY:
+        return
     opened = time.monotonic()
     while True:
         time.sleep(1)
