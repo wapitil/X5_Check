@@ -23,6 +23,7 @@ from tools.camera import (RawMjpegStream, apply_controls_subset, clamp_ctrl, ctr
                           mjpg_modes, pick_mode, read_ctrl, run_v4l2)
 from tools.progress import preferred_device, remember_camera_device
 from tools import network
+from tools.boot import MODE, mode_state
 from tools.selfcheck import PASSED, PENDING
 from tools.selfcheck import STATE as CHECK_STATE
 from tools.selfcheck import STEPS, run_round, save
@@ -32,7 +33,7 @@ TEMPLATES = ROOT / 'tools/templates'
 BUILD = sha256(Path(__file__).read_bytes() + (TEMPLATES / 'portal.html').read_bytes()).hexdigest()[:12]
 app = Flask(__name__, template_folder=str(TEMPLATES))
 PORT = int(os.getenv('PORT', '8088'))
-STAY = os.getenv('X5_STAY') == '1'
+STAY = os.getenv('X5_STAY', '1') == '1'
 SIZES = {'2592x1944': (2592, 1944), '1080p': (1920, 1080)}
 EXPOSURE = ('exposure_time_absolute', 'gain')
 lock = threading.Lock()
@@ -98,7 +99,61 @@ def activity():
 @app.get('/camera')
 @app.get('/portal', strict_slashes=False)
 def index():
-    return render_template('portal.html')
+    conf = network.read_conf()
+    kind, _ = network.current_wifi(conf.get('WIFI_IFACE', 'wlan0'))
+    return render_template('portal.html', mode=kind or mode_state().get('mode', 'ap'),
+                           hotspot=conf.get('AP_SSID', 'X5-CHECK'), port=PORT)
+
+
+def enable_services():
+    subprocess.run(['/usr/bin/systemctl', 'enable', 'x5-boot.service', 'x5-check.service'],
+                   check=True, timeout=15)
+
+
+def schedule_reboot():
+    global closing
+    def reboot():
+        global closing
+        try:
+            subprocess.run(['/usr/bin/systemctl', 'reboot'], check=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            app.logger.exception('重启失败，请手动重启')
+            with lock:
+                closing = False
+
+    if not os.getenv('X5_NO_REBOOT'):
+        closing = True
+        threading.Timer(1.5, reboot).start()
+
+
+@app.post('/api/network/mode')
+def switch_mode():
+    data = request.get_json(silent=True)
+    target = data.get('mode') if isinstance(data, dict) else None
+    if target not in ('ap', 'wifi'):
+        return jsonify(error='无效的网络模式'), 400
+    with lock:
+        if busy() or stream is not None or PASSED.exists() or PENDING.exists():
+            return jsonify(error='请先停止检测、录像和预览，出厂验证期间不可切换'), 409
+        conf = network.read_conf()
+        kind, uuid = network.current_wifi(conf.get('WIFI_IFACE', 'wlan0'))
+        state = mode_state()
+        if target == (kind or state.get('mode', 'ap')):
+            return jsonify(error='模式已变化，请刷新页面'), 409
+        if target == 'ap':
+            if not 8 <= len(conf.get('AP_PASSWORD', '')) <= 63 or not conf.get('AP_SSID'):
+                return jsonify(error='请检查检测热点配置'), 409
+            if kind == 'wifi':
+                state['uuid'] = uuid
+        else:
+            state['uuid'] = network.saved_wifi(state.get('uuid'), conf.get('FACTORY_SSID'))
+            if not state['uuid']:
+                return jsonify(error='未找到已保存的 WiFi，保持当前热点'), 409
+        CHECK_STATE.mkdir(parents=True, exist_ok=True)
+        enable_services()
+        save(MODE, dict(state, mode=target))
+        schedule_reboot()
+    return jsonify(ok=True)
 
 
 @app.get('/api/version')
@@ -173,7 +228,7 @@ def check_stop():
 @app.post('/api/selfcheck/pass')
 def check_pass():
     with lock:
-        if closing or busy():
+        if busy() or PENDING.exists() or PASSED.exists():
             return conflict()
         r = check_report()
         if not (r.get('completed') and r.get('rgb') and r.get('alarm') and r.get('start') is True
@@ -184,15 +239,15 @@ def check_pass():
         password = conf.get('FACTORY_PASSWORD', '')
         if not ssid or not password:
             return jsonify(error='未配置出厂 WiFi，请填写 deploy/factory_wifi.conf'), 409
-        code, out = network.configure_factory(conf.get('WIFI_IFACE', 'wlan0'), ssid, password)
+        enable_services()
+        code, _ = network.configure_factory(conf.get('WIFI_IFACE', 'wlan0'), ssid, password)
         if code != 0:
-            return jsonify(error=f'写入出厂 WiFi 失败：{out}'), 500
+            return jsonify(error='写入出厂 WiFi 失败，请检查配置'), 500
         try:
             save(PENDING, time.time())
         except OSError as exc:
             return jsonify(error=f'写入待验证标记失败：{exc}'), 500
-    if not os.getenv('X5_NO_REBOOT'):
-        threading.Timer(1.5, lambda: subprocess.run(['/usr/bin/systemctl', 'reboot'])).start()
+        schedule_reboot()
     return jsonify(ok=True)
 
 

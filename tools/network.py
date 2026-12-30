@@ -76,8 +76,12 @@ def read_conf():
 
 
 def configure_factory(iface, ssid, password):
-    nmcli("connection", "down", "x5-factory")
-    nmcli("connection", "delete", "x5-factory")
+    if nmcli('connection', 'show', 'id', 'x5-factory')[0] == 0:
+        return nmcli('connection', 'modify', 'id', 'x5-factory',
+                     'connection.interface-name', iface, 'wifi.ssid', ssid,
+                     'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password,
+                     'connection.autoconnect', 'yes', 'connection.autoconnect-priority', '100',
+                     'ipv4.method', 'auto')
     return nmcli(
         "connection", "add", "type", "wifi", "con-name", "x5-factory",
         "ifname", iface, "ssid", ssid,
@@ -88,34 +92,58 @@ def configure_factory(iface, ssid, password):
 
 
 def wait_factory(iface, timeout=35):
-    nmcli("connection", "up", "x5-factory", timeout=min(25, timeout))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if net_state(iface)["conn"] == "x5-factory":
+        code, name = nmcli('-g', 'GENERAL.CONNECTION', 'device', 'show', iface, timeout=3)
+        if not code and name == 'x5-factory' and _ip_prefix(iface)[0]:
             return True
         time.sleep(0.5)
     return False
 
 
+def current_wifi(iface):
+    code, rows = nmcli('-t', '-f', 'UUID,DEVICE', 'connection', 'show', '--active', timeout=3)
+    uuid = next((row.partition(':')[0] for row in rows.splitlines()
+                 if row.partition(':')[2] == iface), '')
+    if code or not re.fullmatch(r'[0-9a-fA-F-]{36}', uuid):
+        return '', ''
+    code, mode = nmcli('-g', '802-11-wireless.mode', 'connection', 'show', 'uuid', uuid)
+    if code:
+        return '', ''
+    return ('ap' if mode == 'ap' else 'wifi'), uuid
+
+
+def saved_wifi(uuid, ssid):
+    code, rows = nmcli('-t', '-f', 'UUID,TYPE', 'connection', 'show')
+    if code:
+        return ''
+    fallback = ''
+    for row in rows.splitlines():
+        key, _, kind = row.partition(':')
+        if kind not in ('wifi', '802-11-wireless'):
+            continue
+        code, mode = nmcli('-g', '802-11-wireless.mode', 'connection', 'show', 'uuid', key)
+        if code or mode not in ('', 'infrastructure'):
+            continue
+        if key == uuid:
+            return key
+        if ssid and nmcli('-g', '802-11-wireless.ssid', 'connection', 'show', 'uuid', key) == (0, ssid):
+            fallback = key
+    return fallback
+
+
 def setup_ap(iface, ssid, password, address="192.168.4.1/24"):
     if shutil.which("rfkill"):
         subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True)
-    # 客户 WiFi 连接保持 autoconnect，会与热点争抢 wlan0；起热点前先清掉。
-    nmcli("connection", "down", "x5-factory")
-    nmcli("connection", "delete", "x5-factory")
-    for name in ("x5-ap", "Hotspot"):
-        nmcli("connection", "down", name)
-        nmcli("connection", "delete", name)
-    code, out = nmcli(
-        "device", "wifi", "hotspot",
-        "ifname", iface, "con-name", "x5-ap",
-        "ssid", ssid, "password", password,
-        timeout=30,
-    )
-    if code != 0:
-        return False, out
-    nmcli("connection", "modify", "x5-ap", "ipv4.addresses", address,
-          "ipv4.method", "shared", "connection.autoconnect", "no")
-    nmcli("connection", "down", "x5-ap")
-    code, out = nmcli("connection", "up", "x5-ap", timeout=25)
+    if nmcli('connection', 'show', 'id', 'x5-ap')[0] == 0:
+        args = ('modify', 'id', 'x5-ap', 'connection.interface-name', iface, 'wifi.ssid', ssid)
+    else:
+        args = ('add', 'type', 'wifi', 'con-name', 'x5-ap', 'ifname', iface, 'ssid', ssid)
+    code, _ = nmcli('connection', *args, 'wifi.mode', 'ap', 'wifi.band', 'bg',
+                    'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password,
+                    'ipv4.method', 'shared', 'ipv4.addresses', address,
+                    'connection.autoconnect', 'no')
+    if code:
+        return False, '无法保存检测热点配置'
+    code, out = nmcli('connection', 'up', 'id', 'x5-ap', 'ifname', iface, timeout=30)
     return code == 0, out

@@ -40,7 +40,10 @@
   main{max-width:1160px;margin:0 auto;padding:20px 20px 48px;min-height:calc(100vh - 53px);display:flex;flex-direction:column}
 
   /* 首页选择屏 */
-  #home{flex:1;display:flex;align-items:center;justify-content:center;gap:22px;flex-wrap:wrap;min-height:calc(100vh - 140px)}
+  #home{flex:1;display:flex;align-items:center;align-content:center;justify-content:center;gap:22px;flex-wrap:wrap;min-height:calc(100vh - 140px)}
+  .network-row{flex:0 0 100%;display:flex;align-items:center;justify-content:center;gap:14px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+  .network-row button{color:var(--live);min-height:44px;padding:0 18px}
+  .network-row span{text-align:center;overflow-wrap:anywhere}
   .home-btn{
     width:min(420px,100%);padding:42px 24px;border:1px solid var(--line);border-radius:3px;
     background:var(--surface);color:var(--text);font-size:22px;font-weight:600;letter-spacing:.12em;
@@ -176,6 +179,11 @@
 <section id="home">
   <button id="hwcard" class="home-btn">硬件检测</button>
   <button id="camcard" class="home-btn">相机</button>
+  <div class="network-row">
+    <span id="modeHint" role="status">{{ 'AP 检测模式' if mode == 'ap' else 'WiFi 调试模式' }}</span>
+    <button id="switchMode" data-mode="{{ 'wifi' if mode == 'ap' else 'ap' }}"
+      data-hotspot="{{ hotspot }}" data-port="{{ port }}">{{ '返回 WiFi 模式' if mode == 'ap' else '进入 AP 模式' }}</button>
+  </div>
 </section>
 
 <section id="work" hidden>
@@ -278,8 +286,11 @@ async function api(key,data){
   const r=await fetch('/api/'+(post||key),opts), v=await r.json();
   if(!r.ok)throw Error(v.error||'请求失败');return v;
 }
+let switching=false;
+routes.switch_mode='network/mode';
 function buttons(){
-  const busy=pending||checking, blocked=busy||recording, ready=!pending&&!recording;
+  const busy=pending||checking||switching||wifiPending, blocked=busy||recording, ready=!pending&&!recording&&!switching&&!wifiPending;
+  $('switchMode').disabled=blocked||running||passed;
   for(const id of ['homeBtn','hwcard','device','size','open','camcard','crop'])$(id).disabled=blocked;
   for(const id of ['apply','auto'])$(id).disabled=blocked||!running;
   $('record').disabled=busy||(!running&&!recording);
@@ -423,6 +434,15 @@ $('nameStart').onclick=action(async()=>{
 $('recName').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('nameStart').click()};
 $('controls').onsubmit=action(()=>exposure({auto:false,values:{exposure_time_absolute:$('exposure_time_absolute').valueAsNumber,gain:$('gain').valueAsNumber}}));
 $('auto').onclick=action(()=>exposure({auto:true}));
+$('switchMode').onclick=action(async()=>{
+  const b=$('switchMode'), {mode,hotspot,port}=b.dataset;
+  if(!confirm(`${b.textContent.trim()}？板子将重启，当前连接会断开。`))return;
+  await api('switch_mode',{mode});
+  switching=true;b.hidden=true;
+  $('modeHint').textContent=mode==='ap'
+    ? `重启后连接 ${hotspot} · http://192.168.4.1:${port}`
+    : '重启后请连回原 WiFi，用板子在该网络的地址访问';
+});
 $('again').onclick=action(async()=>{
   await api('recheck');checkReport={current:'rgb'};checking=true;renderCheck();buttons();
 });
@@ -465,6 +485,7 @@ function sync(s){
   buttons();
 }
 async function poll(){
+  if(switching||wifiPending)return;
   if(!pending)try{
     const token=epoch,s=await api('camera/status');
     if(!pending&&token===epoch){

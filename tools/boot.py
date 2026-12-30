@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """开机流程：未出厂时拉起检测热点；配网后验证客户 WiFi 并写入通过标记。"""
 from pathlib import Path
+import json
 import shutil
 import sys
 import time
@@ -44,24 +45,46 @@ def beep(gpio, seconds=0.35):
         gpio.output(ALARM, gpio.LOW)
 
 
+MODE = STATE / 'network-mode.json'
+
+
+def mode_state():
+    return json.loads(MODE.read_text()) if MODE.exists() else {}
+
+
 def main():
     STATE.mkdir(parents=True, exist_ok=True)
     if PASSED.exists():
         return 0
     conf = network.read_conf()
     iface = conf.get('WIFI_IFACE', 'wlan0')
-    gpio = gpio_setup()
+    state = mode_state()
+    if not PENDING.exists() and state.get('mode') == 'wifi':
+        uuid = network.saved_wifi(state.get('uuid'), conf.get('FACTORY_SSID'))
+        if not uuid:
+            print('未找到原 WiFi 连接', file=sys.stderr)
+            return 1
+        if network.current_wifi(iface) == ('wifi', uuid):
+            return 0
+        code, _ = network.nmcli('connection', 'up', 'uuid', uuid, 'ifname', iface, timeout=35)
+        return int(code != 0)
+    gpio = gpio_setup() if PENDING.exists() else None
     try:
         if PENDING.exists():
-            if net_wait(conf, iface):
-                flash(gpio, GREEN, 3)
+            if network.wait_factory(iface):
                 save(PASSED, time.time())
                 PENDING.unlink(missing_ok=True)
+                flash(gpio, GREEN, 3)
                 return 0
             if gpio is not None:
                 light(gpio, RED, 5)
                 beep(gpio)
+            save(MODE, dict(state, mode='ap'))
             PENDING.unlink(missing_ok=True)
+        if not state.get('uuid'):
+            kind, uuid = network.current_wifi(iface)
+            if kind == 'wifi':
+                save(MODE, {'mode': 'ap', 'uuid': uuid})
         if not shutil.which('dnsmasq'):
             print('警告：系统没有 dnsmasq，热点可能连上但分不到 IP', file=sys.stderr, flush=True)
         ok, out = network.setup_ap(iface, conf.get('AP_SSID', 'X5-CHECK'), conf.get('AP_PASSWORD', ''))
@@ -77,17 +100,6 @@ def main():
                 gpio.cleanup()
             except Exception:
                 pass
-
-
-def net_wait(conf, iface):
-    ssid = conf.get('FACTORY_SSID', '')
-    password = conf.get('FACTORY_PASSWORD', '')
-    if not ssid or not password:
-        return False
-    code, _ = network.configure_factory(iface, ssid, password)
-    if code != 0:
-        return False
-    return network.wait_factory(iface)
 
 
 if __name__ == '__main__':
