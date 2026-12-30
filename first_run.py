@@ -26,7 +26,7 @@ from tools import network
 from tools.boot import mode_state, prepare
 from tools.selfcheck import PASSED, PENDING
 from tools.selfcheck import STATE as CHECK_STATE
-from tools.selfcheck import STEPS, run_round
+from tools.selfcheck import BLUE, STEPS, run_round
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / 'tools/templates'
@@ -165,11 +165,27 @@ def check_report():
         return {}
 
 
+def idle_blue_off():
+    if PASSED.exists():
+        return
+    try:
+        import Hobot.GPIO as gpio
+        gpio.setwarnings(False)
+        gpio.setmode(gpio.BOARD)
+        # 蓝灯低电平有效，待机期间保持高电平输出。
+        gpio.setup(BLUE, gpio.OUT, initial=gpio.HIGH)
+        gpio.output(BLUE, gpio.HIGH)
+    except Exception:
+        app.logger.exception('蓝灯待机电平设置失败，BOARD %s', BLUE)
+
+
 def run_check(steps, cancel):
     try:
         run_round(steps=steps, cancel=cancel)
     except Exception:
-        pass
+        app.logger.exception('硬件检测异常')
+    finally:
+        idle_blue_off()
 
 
 @app.post('/api/selfcheck/start')
@@ -466,6 +482,7 @@ if __name__ == '__main__':
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         signal.signal(signal.SIGTERM, shutdown)
         try:
+            idle_blue_off()
             threading.Thread(target=expire_idle, name='idle', daemon=True).start()
             app.run(host=args.host, port=args.port, threaded=True, use_reloader=False)
         finally:

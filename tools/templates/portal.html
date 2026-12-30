@@ -44,6 +44,9 @@
   .network-row{flex:0 0 100%;display:flex;align-items:center;justify-content:center;gap:14px;color:var(--muted);font-size:13px;flex-wrap:wrap}
   .network-row button{color:var(--live);min-height:44px;padding:0 18px}
   .network-row span{text-align:center;overflow-wrap:anywhere}
+  .release-row{width:min(862px,100%);margin-top:14px;padding-top:24px;border-top:1px solid var(--line);display:grid;justify-items:center}
+  .release-row .commit{width:min(420px,100%);min-height:52px}
+  @media (prefers-reduced-motion:reduce){.release-row .commit{animation:none}}
   .home-btn{
     width:min(420px,100%);padding:42px 24px;border:1px solid var(--line);border-radius:3px;
     background:var(--surface);color:var(--text);font-size:22px;font-weight:600;letter-spacing:.12em;
@@ -184,6 +187,10 @@
     <button id="switchMode" data-mode="{{ 'wifi' if mode == 'ap' else 'ap' }}"
       data-hotspot="{{ hotspot }}" data-port="{{ port }}">{{ '返回 WiFi 模式' if mode == 'ap' else '进入 AP 模式' }}</button>
   </div>
+  <div class="release-row">
+    <button id="pass" class="commit" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>通过测试</span></button>
+    <div id="passedTag" class="passed-tag" role="status" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>重启验证 WiFi</span></div>
+  </div>
 </section>
 
 <section id="work" hidden>
@@ -229,7 +236,7 @@
     <span class="garrow"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span>
     <div class="gstep"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="m15 10.5 6-3.5v10l-6-3.5"/></svg><span>相机出图</span></div>
     <span class="garrow"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span>
-    <div class="gstep"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>按通过测试</span></div>
+    <div class="gstep"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>回首页放行</span></div>
   </div>
   <div class="block">
     <div class="checks">
@@ -262,8 +269,6 @@
     <div class="action-row">
       <button id="again" class="ok">重新测试</button>
       <button id="stopCheck" class="bad" hidden>停止</button>
-      <button id="pass" class="commit" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>通过测试</span></button>
-      <div id="passedTag" class="passed-tag" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>已通过 · 下次开机自动连接 WiFi</span></div>
     </div>
   </div>
 </section>
