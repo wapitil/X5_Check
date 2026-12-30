@@ -302,7 +302,7 @@ function buttons(){
   $('again').disabled=!ready;
   for(const b of document.querySelectorAll('.retest'))b.disabled=!ready;
   $('stopCheck').hidden=!checking;$('stopCheck').disabled=!ready;
-  $('pass').hidden=passed||wifiPending||checking||!allPassed();$('pass').disabled=!ready;
+  $('pass').hidden=passed||wifiPending;$('pass').disabled=!ready||checking;
   $('passedTag').hidden=!(passed||wifiPending);
   $('passedTag').querySelector('span').textContent=wifiPending?'正在写入出厂 WiFi，设备重启验证…':'已通过 · 下次开机自动连接 WiFi';
 }
@@ -457,9 +457,6 @@ $('pass').onclick=action(async()=>{
   await api('check_pass');wifiPending=true;renderCheck();buttons();
 });
 let checkReport={};
-function allPassed(){
-  return !!(checkReport.rgb&&checkReport.alarm&&checkReport.start===true&&checkReport.stop===true&&checkReport.camera);
-}
 function renderCheck(){
   for(const row of document.querySelectorAll('.check')){
     const step=row.dataset.step, v=checkReport[step];

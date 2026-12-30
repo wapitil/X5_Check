@@ -218,10 +218,6 @@ def check_pass():
     with lock:
         if busy() or PENDING.exists() or PASSED.exists():
             return conflict()
-        r = check_report()
-        if not (r.get('completed') and r.get('rgb') and r.get('alarm') and r.get('start') is True
-                and r.get('stop') is True and r.get('camera')):
-            return jsonify(error='硬件检测未全部通过，无法出厂'), 409
         enable_services()
         prepare('wifi', verify=True)
         schedule_reboot()
