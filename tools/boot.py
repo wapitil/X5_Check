@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """开机流程：未出厂时拉起检测热点；配网后验证客户 WiFi 并写入通过标记。"""
 from pathlib import Path
+import shutil
 import sys
 import time
 
@@ -61,11 +62,14 @@ def main():
                 light(gpio, RED, 5)
                 beep(gpio)
             PENDING.unlink(missing_ok=True)
+        if not shutil.which('dnsmasq'):
+            print('警告：系统没有 dnsmasq，热点可能连上但分不到 IP', file=sys.stderr, flush=True)
         ok, out = network.setup_ap(iface, conf.get('AP_SSID', 'X5-CHECK'), conf.get('AP_PASSWORD', ''))
         if not ok:
             print('检测热点启动失败：', out, file=sys.stderr, flush=True)
             return 1
-        print('检测热点已启动：', conf.get('AP_SSID', 'X5-CHECK'), flush=True)
+        print('检测热点已启动：', conf.get('AP_SSID', 'X5-CHECK'),
+              '地址', network.net_state(iface)['ip'], flush=True)
         return 0
     finally:
         if gpio is not None:

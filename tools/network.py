@@ -103,18 +103,19 @@ def setup_ap(iface, ssid, password, address="192.168.4.1/24"):
     # 客户 WiFi 连接保持 autoconnect，会与热点争抢 wlan0；起热点前先清掉。
     nmcli("connection", "down", "x5-factory")
     nmcli("connection", "delete", "x5-factory")
-    nmcli("connection", "down", "x5-ap")
-    nmcli("connection", "delete", "x5-ap")
+    for name in ("x5-ap", "Hotspot"):
+        nmcli("connection", "down", name)
+        nmcli("connection", "delete", name)
     code, out = nmcli(
-        "connection", "add", "type", "wifi", "con-name", "x5-ap",
-        "ifname", iface, "ssid", ssid, "wifi.mode", "ap",
-        "wifi.band", "bg", "wifi.channel", "6",
-        "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password,
-        "wifi-sec.proto", "rsn", "wifi-sec.pairwise", "ccmp", "wifi-sec.group", "ccmp",
-        "ipv4.method", "shared", "ipv4.addresses", address,
-        "connection.autoconnect", "no",
+        "device", "wifi", "hotspot",
+        "ifname", iface, "con-name", "x5-ap",
+        "ssid", ssid, "password", password,
+        timeout=30,
     )
     if code != 0:
         return False, out
+    nmcli("connection", "modify", "x5-ap", "ipv4.addresses", address,
+          "ipv4.method", "shared", "connection.autoconnect", "no")
+    nmcli("connection", "down", "x5-ap")
     code, out = nmcli("connection", "up", "x5-ap", timeout=25)
     return code == 0, out
