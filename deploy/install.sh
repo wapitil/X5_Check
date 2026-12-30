@@ -2,7 +2,8 @@
 set -euo pipefail
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 web=x5-check.service
-boot=x5-selfcheck.service
+boot=x5-boot.service
+old=x5-selfcheck.service
 units=/etc/systemd/system
 sudo_cmd=()
 if (( EUID != 0 )); then sudo_cmd=(sudo); fi
@@ -35,7 +36,7 @@ render_unit() {
 suffix=/
 case ${1:-install} in
     --check)
-        exec "${sudo_cmd[@]}" /usr/bin/python3 -u "$APP_DIR/tools/selfcheck.py" --manual ;;
+        exec "${sudo_cmd[@]}" /usr/bin/python3 -u "$APP_DIR/tools/selfcheck.py" ;;
     --camera|--start|--restart)
         if [[ $1 == --camera ]]; then suffix=/camera; fi
         if [[ $(systemctl show "$web" -p WorkingDirectory --value) != "$APP_DIR" ]]; then
@@ -87,8 +88,8 @@ PY
         fi
         exit 0 ;;
     --uninstall)
-        ctl disable --now "$boot" "$web"
-        "${sudo_cmd[@]}" rm -f "$units/$boot" "$units/$web"
+        ctl disable --now "$boot" "$web" 2>/dev/null || true
+        "${sudo_cmd[@]}" rm -f "$units/$boot" "$units/$web" "$units/$old"
         ctl daemon-reload; exit 0 ;;
     --no-deps|--deps-only|install) ;;
     *) echo '用法：bash install.sh [--check|--camera|--deps-only|--no-deps|--start|--restart|--stop|--status|--disable|--uninstall]'; exit 2 ;;
@@ -113,6 +114,11 @@ if [[ -z ${PORT:-} && -f $units/$web ]]; then PORT=$(web_port); fi
 PORT=${PORT:-8088}
 [[ $PORT =~ ^[1-9][0-9]{0,4}$ && $PORT -le 65535 && $APP_DIR =~ ^/[a-zA-Z0-9_./-]+$ ]] || { echo '请检查端口和项目路径'; exit 2; }
 reload=0
+if [[ -e $units/$old ]]; then
+    ctl disable --now "$old" 2>/dev/null || true
+    "${sudo_cmd[@]}" rm -f "$units/$old"
+    reload=1
+fi
 for unit in "$web" "$boot"; do
     if ! render_unit "$unit" | cmp -s - "$units/$unit"; then
         render_unit "$unit" | "${sudo_cmd[@]}" tee "$units/$unit" >/dev/null
@@ -122,7 +128,8 @@ for unit in "$web" "$boot"; do
     fi
 done
 if (( reload )); then ctl daemon-reload; fi
-if systemctl is-enabled --quiet "$web"; then ctl disable "$web"; fi
-if [[ $(systemctl is-enabled "$boot") != enabled ]]; then ctl enable "$boot"; fi
-echo '已启用开机自检。网页按需启动，安装不停止现有进程。'
+for unit in "$boot" "$web"; do
+    if [[ $(systemctl is-enabled "$unit") != enabled ]]; then ctl enable "$unit"; fi
+done
+echo '已启用开机检测模式。出厂后写入 passed-v2 则跳过检测与网页，仅自动连接 WiFi。'
 echo '单次自检：bash install.sh --check    临时相机：bash install.sh --camera'

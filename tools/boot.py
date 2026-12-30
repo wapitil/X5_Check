@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""开机流程：未出厂时拉起检测热点；配网后验证客户 WiFi 并写入通过标记。"""
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools import network
+from tools.selfcheck import (ALARM, BLUE, GREEN, PASSED, PENDING, RED, STATE,
+                             light, save)
+
+
+def gpio_setup():
+    try:
+        import Hobot.GPIO as gpio
+    except ImportError:
+        return None
+    gpio.setwarnings(False)
+    gpio.setmode(gpio.BOARD)
+    for pin in (RED, GREEN, BLUE, ALARM):
+        off = gpio.LOW if pin == ALARM else gpio.HIGH
+        gpio.setup(pin, gpio.OUT, initial=off)
+        gpio.output(pin, off)
+    return gpio
+
+
+def flash(gpio, pin, times, on=0.35, off=0.3):
+    if gpio is None:
+        return
+    for _ in range(times):
+        light(gpio, pin, on)
+        time.sleep(off)
+
+
+def beep(gpio, seconds=0.35):
+    if gpio is None:
+        return
+    try:
+        gpio.output(ALARM, gpio.HIGH)
+        time.sleep(seconds)
+    finally:
+        gpio.output(ALARM, gpio.LOW)
+
+
+def main():
+    STATE.mkdir(parents=True, exist_ok=True)
+    if PASSED.exists():
+        return 0
+    conf = network.read_conf()
+    iface = conf.get('WIFI_IFACE', 'wlan0')
+    gpio = gpio_setup()
+    try:
+        if PENDING.exists():
+            if net_wait(conf, iface):
+                flash(gpio, GREEN, 3)
+                save(PASSED, time.time())
+                PENDING.unlink(missing_ok=True)
+                return 0
+            if gpio is not None:
+                light(gpio, RED, 5)
+                beep(gpio)
+            PENDING.unlink(missing_ok=True)
+        network.setup_ap(iface, conf.get('AP_SSID', 'X5-CHECK'), conf.get('AP_PASSWORD', ''))
+        return 0
+    finally:
+        if gpio is not None:
+            try:
+                gpio.cleanup()
+            except Exception:
+                pass
+
+
+def net_wait(conf, iface):
+    ssid = conf.get('FACTORY_SSID', '')
+    password = conf.get('FACTORY_PASSWORD', '')
+    if not ssid or not password:
+        return False
+    code, _ = network.configure_factory(iface, ssid, password)
+    if code != 0:
+        return False
+    return network.wait_factory(iface)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

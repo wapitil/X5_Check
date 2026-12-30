@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime
 import fcntl
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -21,7 +22,10 @@ from flask import Flask, Response, jsonify, render_template, request
 from tools.camera import (RawMjpegStream, apply_controls_subset, clamp_ctrl, ctrl_ranges,
                           mjpg_modes, pick_mode, read_ctrl, run_v4l2)
 from tools.progress import preferred_device, remember_camera_device
-from tools.selfcheck import run_round
+from tools import network
+from tools.selfcheck import PASSED, PENDING
+from tools.selfcheck import STATE as CHECK_STATE
+from tools.selfcheck import STEPS, run_round, save
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / 'tools/templates'
@@ -31,7 +35,7 @@ PORT = int(os.getenv('PORT', '8088'))
 SIZES = {'2592x1944': (2592, 1944), '1080p': (1920, 1080)}
 EXPOSURE = ('exposure_time_absolute', 'gain')
 lock = threading.Lock()
-stream = recording = check = None
+stream = recording = check = check_cancel = None
 closing = False
 quality = '2592x1944'
 
@@ -78,7 +82,8 @@ def expire_idle():
 @app.before_request
 def activity():
     global last_use
-    if request.endpoint in ('index', 'start', 'stop', 'record_start', 'record_stop', 'recheck') or (
+    if request.endpoint in ('index', 'start', 'stop', 'record_start', 'record_stop', 'recheck',
+                            'check_stop', 'check_pass') or (
             request.endpoint == 'status' and request.headers.get('X-X5-Preview') == '1'):
         with lock:
             if closing:
@@ -106,36 +111,85 @@ def conflict():
     return jsonify(error='设备忙，请先结束录像或等待检测结束'), 409
 
 
-@app.post('/api/web/disable')
-def disable_web():
-    global closing
-    if request.args or request.content_length or request.headers.get('Transfer-Encoding'):
-        return jsonify(error='不接受参数'), 400
-    with lock:
-        if busy():
-            return conflict()
-        unit = 'x5-check.service'
-        pid = subprocess.check_output(['/usr/bin/systemctl', 'show', unit, '-p', 'MainPID', '--value'],
-                                      text=True, timeout=5).strip()
-        if pid != str(os.getpid()):
-            return jsonify(error='当前网页不是系统服务启动的'), 409
-        subprocess.run(['/usr/bin/systemctl', 'disable', unit], check=True, timeout=15)
-        closing = True
-    response = jsonify(ok=True)
-    response.call_on_close(lambda: os.kill(os.getpid(), signal.SIGTERM))
-    return response
+def check_report():
+    try:
+        with (CHECK_STATE / 'result.json').open() as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def run_check(steps, cancel):
+    try:
+        run_round(steps=steps, cancel=cancel)
+    except Exception:
+        pass
 
 
 @app.post('/api/selfcheck/start')
 def recheck():
-    global check
+    global check, check_cancel
+    steps = None
+    data = request.get_json(silent=True) if request.content_length else None
+    if data is not None:
+        raw = data.get('steps') if isinstance(data, dict) else None
+        if not isinstance(raw, list) or not raw or any(s not in STEPS for s in raw):
+            return jsonify(error='无效的检测项'), 400
+        steps = tuple(raw)
     with lock:
-        if busy():
+        if closing or (recording and recording.thread.is_alive()):
             return conflict()
+        if check and check.is_alive():
+            if check_cancel is not None:
+                check_cancel.set()
+            check.join(timeout=3)
+            if check.is_alive():
+                return jsonify(error='上一轮检测正在停止，请稍后重试'), 409
         close_stream()
         # 网页已持有跨进程设备锁，直接复用同一轮检测，不再申请第二把文件锁。
-        check = threading.Thread(target=run_round, name='selfcheck')
+        check_cancel = threading.Event()
+        check = threading.Thread(target=run_check, args=(steps, check_cancel), name='selfcheck')
         check.start()
+    return jsonify(ok=True)
+
+
+@app.post('/api/selfcheck/stop')
+def check_stop():
+    global check_cancel
+    with lock:
+        if not (check and check.is_alive()):
+            return jsonify(ok=True)
+        if check_cancel is not None:
+            check_cancel.set()
+        check.join(timeout=3)
+        if check.is_alive():
+            return jsonify(error='检测正在停止'), 409
+    return jsonify(ok=True)
+
+
+@app.post('/api/selfcheck/pass')
+def check_pass():
+    with lock:
+        if closing or busy():
+            return conflict()
+        r = check_report()
+        if not (r.get('completed') and r.get('rgb') and r.get('alarm') and r.get('start') is True
+                and r.get('stop') is True and r.get('camera')):
+            return jsonify(error='硬件检测未全部通过，无法出厂'), 409
+        conf = network.read_conf()
+        ssid = conf.get('FACTORY_SSID', '')
+        password = conf.get('FACTORY_PASSWORD', '')
+        if not ssid or not password:
+            return jsonify(error='未配置出厂 WiFi，请填写 deploy/factory_wifi.conf'), 409
+        code, out = network.configure_factory(conf.get('WIFI_IFACE', 'wlan0'), ssid, password)
+        if code != 0:
+            return jsonify(error=f'写入出厂 WiFi 失败：{out}'), 500
+        try:
+            save(PENDING, time.time())
+        except OSError as exc:
+            return jsonify(error=f'写入待验证标记失败：{exc}'), 500
+    if not os.getenv('X5_NO_REBOOT'):
+        threading.Timer(1.5, lambda: subprocess.run(['/usr/bin/systemctl', 'reboot'])).start()
     return jsonify(ok=True)
 
 
@@ -164,6 +218,7 @@ def status():
         active = bool(recording and recording.thread.is_alive())
         return jsonify(running=bool(stream and stream.running), quality=quality,
                        device=stream.device if stream else None, checking=bool(check and check.is_alive()),
+                       selfcheck=check_report(), passed=PASSED.exists(),
                        recording=active, elapsed=int(time.monotonic()-recording.start) if active else 0,
                        error=recording.error if recording and not active else '')
 

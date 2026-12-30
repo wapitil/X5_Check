@@ -1,239 +1,263 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="color-scheme" content="dark">
 <title>RDK X5 出厂检测及调试工具</title>
 <style>
-:root{
-  --bg:#f4f7fa; --surface:#fff; --surface-2:#f4f7fa; --line:#dae3ec; --line-2:#c6d4dd;
-  --ink:#17283b; --ink-2:#526579; --green:#087865;
-  --blue:#305cc0; --blue-d:#25499c; --blue-soft:#edf3ff;
-  --rec:#c53240; --stage:#0d151b;
-}
-*{box-sizing:border-box}[hidden]{display:none!important}
-html,body{margin:0;min-height:100%}
-body{background:var(--bg);color:var(--ink);font:16px/1.5 'PingFang SC','Microsoft YaHei',system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
-main{max-width:1500px;margin:0 auto;padding:0 clamp(14px,2.4vw,34px) 22px;min-height:100vh;display:flex;flex-direction:column}
-button,input,select{font:inherit;color:inherit;min-width:0}
-button,select{cursor:pointer;touch-action:manipulation}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-button:disabled,select:disabled{opacity:.42;cursor:default}
-.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
-svg{display:block;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  :root{
+    --bg:#0e1013; --surface:#16191e; --surface-hi:#1c2026;
+    --line:#2b3038; --line-soft:#23272e;
+    --text:#e7eaee; --muted:#9aa2ad; --faint:#626a75;
+    --live:#3fd6a4; --rec:#ff5b54; --warn:#e2b149;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+    font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;
+  }
+  button,input,select{font:inherit;color:inherit;min-width:0}
+  button,select{cursor:pointer;touch-action:manipulation}
+  button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button:disabled,select:disabled{opacity:.35;cursor:not-allowed}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  svg{display:block;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-#homeBtn{align-self:flex-start;margin:14px 0;padding:10px 16px;border:1px solid var(--line-2);border-radius:9px;background:white;font-weight:650}
-.panel{background:white;border:1px solid var(--line);border-radius:16px}
-#home{flex:1;display:grid;align-content:center;justify-items:center;gap:clamp(24px,6vh,64px);padding:32px 0}
-h1{margin:0;text-align:center;font-size:clamp(20px,3.6vw,46px);line-height:1.35;font-weight:750;text-wrap:balance}
-#cards{display:grid;width:min(100%,1080px);grid-template-columns:repeat(2,minmax(0,1fr));background:white;border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 16px 48px #17283b0a}
-.entry{display:grid;justify-items:center;align-content:center;gap:clamp(12px,2vh,24px);padding:clamp(32px,6vh,72px) 6%;border:0;background:white;font-size:clamp(26px,2.6vw,36px);font-weight:700;transition:background .16s,color .16s}
-#hwcard{--accent:var(--green);--tint:#f2fbf8}
-#camcard{--accent:var(--blue);--tint:#f3f7ff;border-left:1px solid var(--line)}
-.entry svg{width:min(100%,360px);height:auto;color:var(--ink);stroke-width:2.2}
-.entry:focus-visible{outline-offset:-5px}
-.entry:is(:hover,:focus-visible,:active){background:var(--tint);color:var(--accent)}
+  /* 顶栏 */
+  .topbar{border-bottom:1px solid var(--line-soft);background:var(--surface)}
+  .topbar-in{max-width:1160px;margin:0 auto;min-height:52px;padding:0 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .brand{margin:0;font-size:14px;font-weight:600;letter-spacing:.01em}
+  .tabs{display:flex;gap:2px;margin-left:auto}
+  .tabs .tab{padding:7px 14px;border:1px solid transparent;border-radius:2px;background:transparent;color:var(--muted);font-size:12.5px}
+  .tabs .tab:hover:not(:disabled){color:var(--text);background:transparent;border-color:transparent}
+  .tabs .tab.on{color:var(--text);background:var(--surface-hi);border-color:var(--line)}
 
-/* 工作区 */
-#work{flex:1;min-height:0;display:flex;flex-direction:column}
-.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;margin-bottom:12px}
-.toolbar button,.toolbar select{padding:10px 14px;border:1px solid var(--line-2);border-radius:9px;background:var(--surface-2);min-height:46px;color:var(--ink)}
-#controls{display:grid;gap:10px}
-#model{font-size:19px;font-weight:780;color:var(--blue);margin-right:auto;white-space:nowrap}
-#device{width:clamp(150px,24vw,320px)}
-#size{width:auto}
-#open{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:700}
+  main{max-width:1160px;margin:0 auto;padding:20px 20px 48px;min-height:calc(100vh - 53px);display:flex;flex-direction:column}
 
-.stage{flex:1;min-height:0;display:flex;flex-direction:column}
-.viewport{position:relative;flex:1;min-height:0;display:grid;place-items:center;overflow:hidden;background:var(--stage);border-radius:14px;border:1px solid #1d2b34;touch-action:none}
-.viewport:after{content:'';position:absolute;inset:9px;border:1px solid #ffffff10;pointer-events:none;border-radius:6px}
-#view{position:absolute;width:100%;transform-origin:center center;will-change:transform}
-#image{display:block;width:100%;height:auto;background:#000}
-.corner{position:absolute;width:24px;height:24px;border-color:#ffffff66;pointer-events:none}
-.c1{top:14px;left:14px;border-top:3px solid;border-left:3px solid}
-.c2{top:14px;right:14px;border-top:3px solid;border-right:3px solid}
-.c3{bottom:14px;left:14px;border-bottom:3px solid;border-left:3px solid}
-.c4{bottom:14px;right:14px;border-bottom:3px solid;border-right:3px solid}
-.live{position:absolute;top:20px;left:20px;width:12px;height:12px;border-radius:50%;background:#39d98a;box-shadow:0 0 0 5px #39d98a22}
-.hud{position:absolute;left:16px;bottom:16px;display:flex;align-items:center;gap:12px;padding:8px 13px;background:#000a;border:1px solid #ffffff1f;border-radius:8px;font-size:13px;color:#dbe6ea;backdrop-filter:blur(6px)}
-.hud b{color:#fff;font-size:16px}.hud .dim{color:#a9bec7}
-.zoom-ctrl{position:absolute;right:16px;bottom:16px;display:flex;gap:5px;background:#0009;border:1px solid #ffffff1f;border-radius:10px;padding:5px;backdrop-filter:blur(6px)}
-.zoom-ctrl button{width:48px;height:48px;border:0;background:transparent;color:#fff;border-radius:7px;font-size:25px;font-weight:700}
-.zoom-ctrl button:hover{background:#ffffff1a}
-.zoom-ctrl button.small{font-size:14px;width:64px}
+  /* 首页选择屏 */
+  #home{flex:1;display:flex;align-items:center;justify-content:center;gap:22px;flex-wrap:wrap;min-height:calc(100vh - 140px)}
+  .home-btn{
+    width:min(420px,100%);padding:42px 24px;border:1px solid var(--line);border-radius:3px;
+    background:var(--surface);color:var(--text);font-size:22px;font-weight:600;letter-spacing:.12em;
+  }
+  .home-btn:hover:not(:disabled){border-color:var(--live);background:var(--surface-hi);color:var(--live)}
 
-.dock{display:flex;align-items:stretch;gap:10px;flex:none;margin-top:12px}
-.act{flex:1;display:flex;align-items:center;justify-content:center;gap:12px;padding:12px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);font-size:19px;font-weight:750;min-height:70px;box-shadow:0 1px 2px rgba(20,40,55,.04)}
-.act svg{width:26px;height:26px}
-#record{color:var(--rec);border-color:#f2bfc1;background:#fff6f6}
-#record:hover{background:#ffecec}
-#record.on{background:var(--rec);border-color:var(--rec);color:#fff}
-#timer{align-self:center;color:#fff;font-size:17px}
-.seg{display:flex;gap:6px;padding:6px;border-radius:12px;background:var(--surface);border:1px solid var(--line-2)}
-.seg button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:84px;padding:6px 12px;border:1px solid transparent;border-radius:8px;background:transparent;font-size:13px;font-weight:700;color:var(--ink-2)}
-.seg button svg{width:22px;height:22px}
-.seg button[aria-pressed=true]{background:var(--blue-soft);border-color:var(--blue);color:var(--blue-d)}
-#advanced{position:relative;flex:none}
-#advanced>summary{display:grid;place-items:center;width:70px;height:70px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);cursor:pointer;list-style:none;color:var(--ink-2)}
-#advanced>summary::-webkit-details-marker{display:none}
-#advanced>summary svg{width:26px;height:26px}
-#advanced[open]>summary{border-color:var(--blue);color:var(--blue)}
-.pop{position:absolute;right:0;bottom:80px;width:min(320px,86vw);padding:18px;background:var(--surface);border:1px solid var(--line);border-radius:13px;box-shadow:0 14px 40px rgba(20,40,55,.18);display:grid;gap:14px}
-.pop h3{margin:0;font-size:16px}
-.pop label{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px}
-.pop input{width:140px;padding:10px;border:1px solid var(--line-2);border-radius:8px;background:var(--surface-2);text-align:right}
-.pop .row{display:flex;gap:8px}
-.pop .row button{flex:1;padding:11px;border:1px solid var(--line-2);border-radius:8px;background:var(--surface-2);font-weight:700}
-#disable{width:100%;padding:11px;border:1px solid #f2bfc1;border-radius:8px;background:#fff6f6;color:var(--rec);font-weight:700}
+  .page-head{display:flex;align-items:flex-start;gap:16px}
+  .page-head h2{margin:0;font-size:16px;font-weight:600}
+  .page-state{margin-left:auto;flex:none;font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:3px}
 
-/* 硬件检测 */
-#hardware{flex:1;display:grid;align-content:center;justify-items:center;gap:28px}
-#hardware .list{width:min(100%,460px);padding:0 24px;background:white;border:1px solid var(--line);border-radius:16px;text-align:center;font-size:20px}
-#hardware .list span{display:block;padding:14px}
-#hardware .list span+span{border-top:1px solid var(--line)}
-#again{padding:15px 48px;border:0;border-radius:12px;background:var(--green);color:white;font-size:22px;font-weight:700}
-#again:hover{filter:brightness(1.08)}
+  /* 通用按钮与输入 */
+  button{padding:8px 13px;border:1px solid var(--line);border-radius:2px;background:var(--surface-hi);color:var(--text);font-size:12px}
+  button:hover:not(:disabled){border-color:#444b56;background:#232831}
+  button.ok{border-color:rgba(63,214,164,.42);color:var(--live)}
+  button.bad{border-color:rgba(255,91,84,.42);color:var(--rec)}
+  button.record{border-color:rgba(63,214,164,.5);color:var(--live);background:rgba(63,214,164,.07);font-weight:600}
+  button.record.on{border-color:rgba(255,91,84,.6);color:var(--rec);background:rgba(255,91,84,.09)}
+  input[type=text],input[type=password],input[type=number],select{
+    width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:2px;
+    background:var(--bg);color:var(--text);font-size:12px;font-family:var(--mono);
+  }
+  input::placeholder{color:var(--faint)}
+  .action-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 
-/* 录像命名弹层 */
-.dlg::backdrop{background:#0d151b99}
-.dlg{width:min(420px,92vw);padding:24px;color:var(--ink);background:white;border:1px solid var(--line);border-radius:16px}
-#nameError{color:var(--rec);overflow-wrap:anywhere}
-.dlg label{display:flex;flex-direction:column;gap:8px;font-size:15px;font-weight:650}
-.dlg input{padding:13px 14px;border:1px solid var(--line-2);border-radius:9px;background:var(--surface-2);font-size:17px}
-.dlg-act{display:flex;gap:10px;margin-top:20px}
-.dlg-act button{flex:1;padding:13px;border:1px solid var(--line-2);border-radius:9px;background:var(--surface-2);font-weight:700}
-.dlg-act .go{border:0;background:var(--rec);color:#fff}
+  /* 硬件检测清单 */
+  #hardware{display:grid;gap:16px}
+  .block{border-top:1px solid var(--line);padding-top:14px;display:grid;gap:12px}
+  .checks{display:grid}
+  .check{display:grid;grid-template-columns:26px 1fr 20px 30px;gap:14px;align-items:center;padding:14px 2px;border-bottom:1px solid var(--line-soft)}
+  .check:last-child{border-bottom:0}
+  .check .ico{width:24px;height:24px;color:var(--muted)}
+  .check .ico svg{width:100%;height:100%;stroke-width:1.5}
+  .mark{width:18px;height:18px;justify-self:end;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;font-size:11px;color:var(--faint)}
+  .retest{width:30px;height:30px;padding:0;display:grid;place-items:center;border-color:transparent;background:transparent;color:var(--faint)}
+  .retest svg{width:16px;height:16px}
+  .retest:hover:not(:disabled){border-color:var(--line);background:var(--surface-hi);color:var(--live)}
+  .check.pass .ico{color:var(--live)}
+  .check.pass .mark{border-color:var(--live);color:var(--live)}
+  .check.pass .mark::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--live)}
+  .check.fail .ico{color:var(--rec)}
+  .check.fail .mark{border-color:var(--rec);color:var(--rec)}
+  .check.fail .mark::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--rec)}
+  .check.active .ico{color:var(--warn)}
+  .check.active .mark{border-color:var(--warn);color:var(--warn);animation:pulse 1.2s infinite}
+  .check .label{font-size:13px}
+  @keyframes pulse{50%{opacity:.35}}
 
-#notice{margin-bottom:10px;padding:8px 14px;border-radius:9px;background:var(--ink);color:white;text-align:center;overflow-wrap:anywhere}
-#notice:empty,#homeBtn[hidden]+#notice{display:none}
-.viewport{min-height:240px}
-.pop{max-height:65dvh;overflow:auto;z-index:2}
-@media (max-width:680px){
-  main{padding:0 12px 16px;min-height:100dvh}
-  #cards{grid-template-columns:1fr;max-width:440px}
-  #camcard{border-left:0;border-top:1px solid var(--line)}
-  .entry{gap:6px;padding:20px 12px;font-size:24px}
-  .entry svg{width:min(100%,32svh,270px)}
-  #homeBtn{padding:8px 12px;font-size:14px}
-  .toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:10px}
-  .toolbar button,.toolbar select{padding:8px;min-height:42px;font-size:14px}
-  #device{width:100%}#size{width:100%}
-  .hud{top:12px;bottom:auto;left:auto;right:12px;padding:5px 9px}
-  .zoom-ctrl{bottom:12px;right:12px}
-  .dock{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
-  .act{grid-column:1/-1;font-size:17px;min-height:58px}
-  .seg button{flex:1;min-width:0;padding:4px}
-  #advanced>summary{width:58px;height:58px}
-}
-@media (orientation:landscape) and (max-height:560px){
-  .toolbar{padding:8px;margin-bottom:8px}
-  .toolbar button,.toolbar select{min-height:40px}.act,.seg button,#advanced>summary{min-height:52px}
-}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+  /* 使用说明 */
+  .guide{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap}
+  .gstep{flex:1;min-width:74px;display:flex;flex-direction:column;align-items:center;gap:7px;padding:11px 4px;border:1px solid var(--line-soft);border-radius:2px;background:var(--surface);color:var(--muted);font-size:11px;text-align:center;white-space:nowrap}
+  .gstep svg{width:26px;height:26px;color:var(--text)}
+  .garrow{flex:none;display:grid;place-items:center;color:var(--faint)}
+  .garrow svg{width:14px;height:14px}
+  .commit{width:100%;padding:15px;display:flex;align-items:center;justify-content:center;gap:10px;border-color:var(--live);border-radius:2px;background:var(--live);color:#0b1f19;font-size:15px;font-weight:700;letter-spacing:.08em;animation:glow 1.6s ease-in-out infinite}
+  .commit:hover:not(:disabled){border-color:#57e0b2;background:#57e0b2;color:#0b1f19}
+  .commit svg{width:20px;height:20px;stroke-width:2.2}
+  @keyframes glow{50%{box-shadow:0 0 0 7px rgba(63,214,164,.16)}}
+  .passed-tag{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid rgba(63,214,164,.42);background:rgba(63,214,164,.06);color:var(--live);font-size:12.5px}
+  .passed-tag svg{width:18px;height:18px;stroke-width:2.2}
+
+  /* 相机 */
+  #work{display:grid;gap:16px}
+  .monitor{border:1px solid var(--line);background:var(--surface);display:grid}
+  .monitor-top{display:flex;align-items:center;gap:12px;padding:9px 12px;border-bottom:1px solid var(--line-soft);font-family:var(--mono);font-size:11px;color:var(--muted)}
+  .live-mark{display:flex;align-items:center;gap:7px;color:var(--muted)}
+  .live-mark i{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+  .live-mark.live i{background:var(--live);box-shadow:0 0 0 3px rgba(63,214,164,.12)}
+  .live-mark.live{color:var(--live)}
+  .viewport{position:relative;width:100%;aspect-ratio:16/9;min-height:260px;max-height:64vh;background:#000;overflow:hidden;display:grid;place-items:center}
+  #view{position:absolute;width:100%}
+  #image{display:block;width:100%;height:auto;background:#000}
+  .hud{position:absolute;left:10px;bottom:10px;padding:4px 9px;background:rgba(14,16,19,.64);font-family:var(--mono);font-size:11px;color:var(--muted);pointer-events:none}
+  .hud:empty{display:none}
+  .control-rail{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:11px 12px;border-top:1px solid var(--line-soft);background:var(--surface-hi)}
+  .control-rail select{flex:1 1 200px;width:auto}
+  #size{flex:0 0 130px}
+  .rail-right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  #record{display:flex;align-items:center;gap:10px;padding:8px 16px}
+  #timer{font-family:var(--mono);font-size:11.5px;color:var(--text)}
+  #crop[aria-pressed=true]{border-color:var(--live);color:var(--live)}
+  #advanced{position:relative}
+  #advanced>summary{display:grid;place-items:center;width:38px;height:36px;border:1px solid var(--line);border-radius:2px;background:var(--surface-hi);cursor:pointer;list-style:none;color:var(--muted)}
+  #advanced>summary::-webkit-details-marker{display:none}
+  #advanced[open]>summary{border-color:var(--live);color:var(--live)}
+  #advanced>summary svg{width:18px;height:18px}
+  .pop{position:absolute;right:0;bottom:46px;z-index:2;width:min(300px,86vw);max-height:65dvh;overflow:auto;padding:14px;background:var(--surface-hi);border:1px solid var(--line);display:grid;gap:12px}
+  .pop h3{margin:0;font-size:13px;font-weight:600}
+  #controls{display:grid;gap:8px}
+  #controls label{display:grid;grid-template-columns:64px 1fr;align-items:center;gap:8px;font-size:11.5px;color:var(--muted)}
+  .pop .row{display:flex;gap:8px}
+  .pop .row button{flex:1}
+
+  /* 录像命名弹层 */
+  .dlg{width:min(420px,92vw);padding:20px;background:var(--surface-hi);border:1px solid var(--line);border-radius:2px;color:var(--text)}
+  .dlg::backdrop{background:rgba(0,0,0,.62)}
+  .dlg label{display:grid;gap:8px;font-size:12.5px;color:var(--muted)}
+  .dlg input{padding:10px 12px;font-size:14px}
+  #nameError{color:var(--rec);font-size:11.5px;overflow-wrap:anywhere}
+  .dlg-act{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+  .dlg-act .go{border-color:rgba(255,91,84,.5);color:var(--rec);background:rgba(255,91,84,.08);font-weight:600}
+
+  /* 提示条 */
+  #notice{position:fixed;right:18px;bottom:18px;z-index:10;max-width:min(420px,calc(100vw - 36px));padding:11px 13px;border:1px solid rgba(63,214,164,.42);background:var(--surface-hi);color:var(--live);font-size:12px;overflow-wrap:anywhere}
+  #notice:empty{display:none}
+
+  @media (max-width:760px){
+    main{padding:16px 12px 36px}
+    .topbar-in{padding:0 12px;gap:10px}
+    #home{gap:14px}
+    .home-btn{padding:32px 16px;font-size:19px}
+    .control-rail select{flex-basis:100%}
+    #size{flex:1 1 100%}
+    .viewport{min-height:200px}
+  }
+  @media (max-width:560px){
+    .check{gap:6px 12px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .check.active .mark{animation:none}
+  }
 </style>
 </head>
 <body>
-<main>
-<button id="homeBtn" hidden>← 返回首页</button>
-<output id="notice" role="status"></output>
-<section id="home">
-  <h1>RDK X5 出厂检测及调试工具</h1>
-  <div id="cards">
-    <button id="hwcard" class="entry">
-      <svg viewBox="0 0 340 244" aria-hidden="true">
-        <path fill="#e3f2ee" stroke="none" d="M31 170l100-47 180 65-102 48z"/>
-        <path fill="#c5ddd9" d="M54 106l146 54 86-41v64l-86 41-146-54z"/>
-        <path fill="#eff8f7" d="M54 106l146 54v64L54 170z"/>
-        <path fill="#fff" d="M54 106l86-41 146 54-86 41z"/>
-        <path stroke="#087865" stroke-width="5" d="M61 118l132 49m14-1 72-34"/>
-        <g transform="matrix(1 .37 0 1 54 106)">
-          <g fill="#fff"><circle cx="11" cy="50" r="3"/><circle cx="135" cy="50" r="3"/></g>
-          <rect x="23" y="23" width="43" height="25" rx="4" fill="#314956"/>
-          <path stroke="#83dfc6" d="M30 36h6l4-8 7 14 4-6h8"/>
-          <circle cx="91" cy="36" r="12" fill="#b9d8d3"/><circle cx="91" cy="36" r="8" fill="#087865"/>
-          <path d="M111 27v17m6-17v17m6-17v17"/>
-        </g>
-        <path d="M218 174v22m8-26v22m8-26v22m8-26v22m8-26v22m8-26v22m8-26v22"/>
-        <path stroke="#799b9a" d="M167 104l43 16m-51-12 43 16m-51-12 43 16m-51-12 43 16"/>
-        <ellipse cx="124" cy="101" rx="27" ry="11" fill="#d9ebe9"/>
-        <path fill="#486274" d="M105 81v17c0 11 38 11 38 0V81z"/>
-        <path fill="#45bf98" d="M103 62v20c0 12 42 12 42 0V62z"/>
-        <path fill="#ffd06a" d="M103 42v20c0 12 42 12 42 0V42z"/>
-        <path fill="#f5766f" d="M103 22v20c0 12 42 12 42 0V22z"/>
-        <ellipse cx="124" cy="22" rx="21" ry="9" fill="#edf6f7"/>
-        <path stroke="white" stroke-width="4" d="M113 33v9m0 12v9m0 12v9"/>
-      </svg>
-      <span>硬件检测</span>
-    </button>
-    <button id="camcard" class="entry">
-      <svg viewBox="0 0 340 244" aria-hidden="true">
-        <path fill="#e4ebfb" stroke="none" d="M32 169l114-50 165 63-117 53z"/>
-        <path fill="#b8cdec" d="M52 73l128 48 99-47v105l-99 47L52 178z"/>
-        <path fill="#f7faff" d="M52 73l99-47 128 48-99 47z"/>
-        <path fill="#e1ebff" d="M52 73l128 48v105L52 178z"/>
-        <path fill="#305cc0" d="M140 31l128 48v105l-16 8V87L124 39z"/>
-        <path stroke="#607da4" d="M89 67l68 25M99 62l68 25m-58-30 68 25m-58-30 68 25"/>
-        <g transform="matrix(1 -.475 0 1 180 121)">
-          <rect x="13" y="17" width="47" height="68" rx="5" fill="#d6e3f8"/>
-          <path stroke="#375a94" stroke-width="3" d="M22 29h29M22 38h29M22 47h29M22 56h29M22 65h29M22 74h29"/>
-          <circle cx="90" cy="13" r="3"/><circle cx="90" cy="92" r="3"/>
-        </g>
-        <g transform="matrix(1 .375 0 1 52 73)">
-          <g fill="#fff"><circle cx="11" cy="11" r="4"/><circle cx="117" cy="11" r="4"/><circle cx="117" cy="94" r="4"/></g>
-          <circle cx="66" cy="51" r="44" fill="#96b2dc"/>
-          <circle cx="66" cy="51" r="37" fill="#364d6c"/>
-        </g>
-        <path fill="#496589" d="M95 116c33-18 83 53 50 86l-41 20-50-86z"/>
-        <path stroke="#bdd3f6" d="M88 121c29-8 66 51 47 81m-55-77c29-8 66 51 47 81m-55-77c29-8 66 51 47 81"/>
-        <g transform="matrix(1 .375 0 1 81 180)">
-          <circle r="44" fill="#d5e3fa"/><circle r="39" fill="#243e60"/>
-          <circle r="32" stroke="#7899ce"/><circle r="26" fill="#305cc0"/>
-          <circle r="18" fill="#17283b"/><circle cx="-7" cy="-8" r="6" fill="#fff" stroke="none"/>
-          <path stroke="#96d9fc" stroke-width="3" d="M7 20q9-3 13-13"/>
-        </g>
-      </svg>
-      <span>相机</span>
-    </button>
+<div class="topbar">
+  <div class="topbar-in">
+    <h1 class="brand">RDK X5 出厂检测及调试工具</h1>
+    <nav class="tabs" aria-label="页面"><button type="button" id="homeBtn" class="tab" hidden>返回首页</button></nav>
   </div>
+</div>
+<main>
+<output id="notice" role="status"></output>
+
+<section id="home">
+  <button id="hwcard" class="home-btn">硬件检测</button>
+  <button id="camcard" class="home-btn">相机</button>
 </section>
 
 <section id="work" hidden>
-  <div class="toolbar panel">
-    <strong id="model">相机调试</strong>
-    <select id="device" aria-label="相机"></select>
-    <select id="size" aria-label="分辨率"><option value="2592x1944">2592×1944</option><option value="1080p">1920×1080</option></select>
-    <button id="open">开启预览</button>
-  </div>
-  <div class="stage">
-    <div class="viewport" id="viewport">
-      <span class="live" id="liveTag"></span>
-      <div id="view"><canvas id="image" width="800" height="600" aria-label="实时画面"></canvas></div>
-      <span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span>
-      <div class="hud"><b class="mono" id="zoom">×1.0</b><span class="mono dim" id="pixels">—</span></div>
-      <div class="zoom-ctrl"><button id="zout" title="缩小">−</button><button id="zfit" class="small" title="适应画面">适应</button><button id="zin" title="放大">＋</button></div>
+  <div class="page-head"><h2>相机</h2></div>
+  <div class="monitor">
+    <div class="monitor-top">
+      <span class="live-mark" id="liveMark"><i id="liveTag"></i><span>实时预览</span></span>
     </div>
-    <div class="dock">
-      <button id="record" class="act" title="录像"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg><span>录像</span><b class="mono" id="timer" hidden></b></button>
-      <div class="seg">
-        <button id="crop" aria-pressed="false" title="固定裁边"><svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/></svg><span>固定裁边 · 关</span></button>
+    <div class="viewport" id="viewport">
+      <div id="view"><canvas id="image" width="800" height="600" aria-label="实时画面"></canvas></div>
+      <div class="hud" id="pixels"></div>
+    </div>
+    <div class="control-rail">
+      <select id="device" aria-label="相机"></select>
+      <select id="size" aria-label="分辨率"><option value="2592x1944">2592×1944</option><option value="1080p">1920×1080</option></select>
+      <button id="open">开启预览</button>
+      <div class="rail-right">
+        <button id="record" class="record" title="录像"><span>录像</span><b class="mono" id="timer" hidden></b></button>
+        <button id="crop" aria-pressed="false" title="固定裁边"><span>固定裁边 · 关</span></button>
+        <details id="advanced"><summary title="高级设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9 7 7m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg></summary>
+          <div class="pop">
+            <h3>相机参数</h3>
+            <form id="controls">
+              <label>曝光<input id="exposure_time_absolute" type="number" required></label>
+              <label>增益<input id="gain" type="number" required></label>
+              <div class="row"><button id="apply">应用</button><button type="button" id="auto">自动曝光</button></div>
+            </form>
+          </div>
+        </details>
       </div>
-      <details id="advanced"><summary title="高级设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9 7 7m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg></summary>
-        <div class="pop">
-          <h3>相机参数</h3>
-          <form id="controls">
-            <label>曝光<input id="exposure_time_absolute" type="number" required></label>
-            <label>增益<input id="gain" type="number" required></label>
-            <div class="row"><button id="apply">应用</button><button type="button" id="auto">自动曝光</button></div>
-          </form>
-          <button id="disable">关闭并取消自启</button>
-        </div>
-      </details>
     </div>
   </div>
 </section>
 
 <section id="hardware" hidden>
-  <div class="list"><span>三色灯</span><span>报警器</span><span>出发位光电</span><span>停车位光电</span><span>相机出图</span></div>
-  <button id="again">重新检测</button>
+  <div class="page-head"><h2>硬件检测</h2></div>
+  <div class="guide" aria-label="使用说明">
+    <div class="gstep"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8.3 5 3.7-5 3.7z"/></svg><span>开始测试</span></div>
+    <span class="garrow"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span>
+    <div class="gstep"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><circle cx="12" cy="7.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="16.5" r="1.8"/></svg><span>看灯 / 听声</span></div>
+    <span class="garrow"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span>
+    <div class="gstep"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h4m1.5 0h4" stroke-dasharray="1.5 2.2"/><path d="m4 4 16 16"/></svg><span>遮挡光电</span></div>
+    <span class="garrow"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span>
+    <div class="gstep"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="m15 10.5 6-3.5v10l-6-3.5"/></svg><span>相机出图</span></div>
+    <span class="garrow"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span>
+    <div class="gstep"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>按通过测试</span></div>
+  </div>
+  <div class="block">
+    <div class="checks">
+      <div class="check" data-step="rgb">
+        <span class="ico"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><circle cx="12" cy="7.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="16.5" r="1.8"/></svg></span>
+        <span class="label">三色灯</span><span class="mark"></span>
+        <button class="retest" data-test="rgb" title="单独测试" aria-label="单独测试三色灯"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      </div>
+      <div class="check" data-step="alarm">
+        <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 9h3l5-4v14l-5-4H4z"/><path d="M16 8.5a5 5 0 0 1 0 7m2.5-9.5a8.5 8.5 0 0 1 0 12"/></svg></span>
+        <span class="label">报警器</span><span class="mark"></span>
+        <button class="retest" data-test="alarm" title="单独测试" aria-label="单独测试报警器"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      </div>
+      <div class="check" data-step="start">
+        <span class="ico"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9" stroke-dasharray="2 2.4"/></svg></span>
+        <span class="label">出发位光电</span><span class="mark"></span>
+        <button class="retest" data-test="start" title="单独测试" aria-label="单独测试出发位光电"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      </div>
+      <div class="check" data-step="stop">
+        <span class="ico"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9" stroke-dasharray="2 2.4"/></svg></span>
+        <span class="label">停车位光电</span><span class="mark"></span>
+        <button class="retest" data-test="stop" title="单独测试" aria-label="单独测试停车位光电"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      </div>
+      <div class="check" data-step="camera">
+        <span class="ico"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="m15 10.5 6-3.5v10l-6-3.5"/></svg></span>
+        <span class="label">相机出图</span><span class="mark"></span>
+        <button class="retest" data-test="camera" title="单独测试" aria-label="单独测试相机出图"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      </div>
+    </div>
+    <div class="action-row">
+      <button id="again" class="ok">重新测试</button>
+      <button id="stopCheck" class="bad" hidden>停止</button>
+      <button id="pass" class="commit" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>通过测试</span></button>
+      <div id="passedTag" class="passed-tag" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.5 2.6 5-5.4"/></svg><span>已通过 · 下次开机自动连接 WiFi</span></div>
+    </div>
+  </div>
 </section>
 
 <dialog id="nameModal" class="dlg" aria-label="录像名称">
@@ -245,8 +269,8 @@ h1{margin:0;text-align:center;font-size:clamp(20px,3.6vw,46px);line-height:1.35;
 
 <script>
 const $=id=>document.getElementById(id), note=text=>$('notice').textContent=text;
-let epoch=0, running=false, recording=false, checking=false, pending=false, closed=false;
-const routes={start:'camera/start',stop:'camera/stop',controls:'camera/controls',record_start:'camera/record/start',record_stop:'camera/record/stop',disable_web:'web/disable',recheck:'selfcheck/start'};
+let epoch=0, running=false, recording=false, checking=false, pending=false, passed=false, wifiPending=false;
+const routes={start:'camera/start',stop:'camera/stop',controls:'camera/controls',record_start:'camera/record/start',record_stop:'camera/record/stop',recheck:'selfcheck/start',check_stop:'selfcheck/stop',check_pass:'selfcheck/pass'};
 async function api(key,data){
   const post=routes[key], opts=post?{method:'POST',mode:'same-origin',redirect:'error',headers:{'X-X5-Action':key}}:{};
   if(data){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}
@@ -255,8 +279,8 @@ async function api(key,data){
   if(!r.ok)throw Error(v.error||'请求失败');return v;
 }
 function buttons(){
-  const busy=pending||closed||checking, blocked=busy||recording;
-  for(const id of ['homeBtn','hwcard','device','size','open','disable','again','camcard','crop'])$(id).disabled=blocked;
+  const busy=pending||checking, blocked=busy||recording, ready=!pending&&!recording;
+  for(const id of ['homeBtn','hwcard','device','size','open','camcard','crop'])$(id).disabled=blocked;
   for(const id of ['apply','auto'])$(id).disabled=blocked||!running;
   $('record').disabled=busy||(!running&&!recording);
   $('record').classList.toggle('on',recording);$('record').querySelector('span').textContent=recording?'停止录像':'录像';
@@ -264,9 +288,15 @@ function buttons(){
   $('homeBtn').hidden=!$('home').hidden;
   $('nameStart').disabled=blocked||!running;
   $('nameCancel').disabled=pending;
+  $('again').disabled=!ready;
+  for(const b of document.querySelectorAll('.retest'))b.disabled=!ready;
+  $('stopCheck').hidden=!checking;$('stopCheck').disabled=!ready;
+  $('pass').hidden=passed||wifiPending||checking||!allPassed();$('pass').disabled=!ready;
+  $('passedTag').hidden=!(passed||wifiPending);
+  $('passedTag').querySelector('span').textContent=wifiPending?'正在写入出厂 WiFi，设备重启验证…':'已通过 · 下次开机自动连接 WiFi';
 }
 function action(fn){return async e=>{
-  e.preventDefault();if(pending||closed)return;
+  e.preventDefault();if(pending)return;
   pending=true;buttons();note('');
   try{await fn()}catch(err){note(err.message)}finally{pending=false;buttons()}
 }}
@@ -289,65 +319,15 @@ function setCrop(enabled){
   resetCrop();
 }
 
-let scale=1,tx=0,ty=0;
-const viewport=$('viewport'), pts=new Map();
-let drag=null,pinchDist=0,pinchMid=null;
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const viewport=$('viewport');
 function applyView(){
-  $('view').style.transform=`translate(${tx}px,${ty}px) scale(${scale})`;
-  $('zoom').textContent='×'+scale.toFixed(1);
-  $('zin').disabled=scale>=8;$('zout').disabled=scale<=1;
   $('liveTag').style.display=running?'block':'none';
+  $('liveMark').classList.toggle('live',running);
 }
-function limitPan(){
-  const w=$('view').offsetWidth||1,h=$('view').offsetHeight||1;
-  tx=clamp(tx,-(scale-1)*w/2-w/2,(scale-1)*w/2+w/2);
-  ty=clamp(ty,-(scale-1)*h/2-h/2,(scale-1)*h/2+h/2);
-}
-function zoomAt(ns,clientX,clientY){
-  ns=clamp(ns,1,8);
-  const r=viewport.getBoundingClientRect();
-  const px=clientX-r.left-r.width/2, py=clientY-r.top-r.height/2;
-  const k=ns/scale;
-  tx=px-(px-tx)*k;ty=py-(py-ty)*k;scale=ns;
-  limitPan();applyView();
-}
-function zoomCenter(f){const r=viewport.getBoundingClientRect();zoomAt(scale*f,r.left+r.width/2,r.top+r.height/2)}
-function resetZoom(){scale=1;tx=ty=0;applyView()}
-function resetCrop(){sourceSize='';$('pixels').textContent='';resetZoom()}
-$('zin').onclick=()=>zoomCenter(1.4);
-$('zout').onclick=()=>zoomCenter(1/1.4);
-$('zfit').onclick=()=>resetZoom();
-viewport.addEventListener('wheel',e=>{e.preventDefault();if(!running)return;zoomAt(scale*(e.deltaY<0?1.18:1/1.18),e.clientX,e.clientY)},{passive:false});
-viewport.addEventListener('pointerdown',e=>{
-  if(!running||e.target.closest('.zoom-ctrl'))return;
-  viewport.setPointerCapture(e.pointerId);
-  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if(pts.size===1)drag={x:e.clientX,y:e.clientY,tx,ty};
-  if(pts.size===2){const [a,b]=[...pts.values()];pinchDist=Math.hypot(a.x-b.x,a.y-b.y);pinchMid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};drag=null}
-});
-viewport.addEventListener('pointermove',e=>{
-  if(!pts.has(e.pointerId))return;
-  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if(pts.size===2){
-    const [a,b]=[...pts.values()];
-    const d=Math.hypot(a.x-b.x,a.y-b.y),mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
-    if(pinchDist>0){zoomAt(scale*d/pinchDist,mid.x,mid.y);tx+=mid.x-pinchMid.x;ty+=mid.y-pinchMid.y;limitPan();applyView()}
-    pinchDist=d;pinchMid=mid;
-  }else if(pts.size===1&&drag){
-    tx=drag.tx+(e.clientX-drag.x);ty=drag.ty+(e.clientY-drag.y);limitPan();applyView();
-  }
-});
-function endPointer(e){
-  pts.delete(e.pointerId);
-  if(pts.size<2)pinchDist=0;
-  if(pts.size===1){const [p]=[...pts.values()];drag={x:p.x,y:p.y,tx,ty}}else drag=null;
-}
-viewport.addEventListener('pointerup',endPointer);
-viewport.addEventListener('pointercancel',endPointer);
+function resetCrop(){sourceSize='';$('pixels').textContent='';applyView()}
 
 $('crop').onclick=()=>setCrop(!fixedCrop);
-function blank(){epoch++;running=false;resetCrop();$('image').width=800;$('image').height=600}
+function blank(){epoch++;running=false;resetCrop();$('image').width=800;$('image').height=600;applyView()}
 async function decodeFrame(blob){
   if(typeof createImageBitmap==='function'){
     try{return await createImageBitmap(blob)}catch{/* 改用浏览器图片解码 */}
@@ -412,12 +392,12 @@ async function scan(s){
 }
 async function openCamera(){
   if(!$('device').value)await scan({});if(!$('device').value)return;
-  await api('start',{path:$('device').value,quality:$('size').value});resetCrop();running=true;live(++epoch);await exposure();
+  await api('start',{path:$('device').value,quality:$('size').value});resetCrop();running=true;live(++epoch);applyView();await exposure();
 }
 async function enter(){
   $('home').hidden=true;$('work').hidden=false;setCrop(false);
   const s=await api('camera/status');sync(s);$('size').value=s.quality;
-  if(s.running){running=true;live(++epoch)}
+  if(s.running){running=true;live(++epoch);applyView()}
   await scan(s);if(s.running){if(!recording)await exposure()}else await openCamera();
 }
 $('camcard').onclick=action(()=>enter());
@@ -427,7 +407,7 @@ async function leave(hardware){
 }
 $('homeBtn').onclick=action(()=>leave(false));
 $('hwcard').onclick=action(()=>leave(true));
-$('open').onclick=action(async()=>{if(!running)return openCamera();await api('stop');blank()});
+$('open').onclick=action(async()=>{if(!running)return openCamera();await api('stop');blank();applyView()});
 $('device').onchange=$('size').onchange=action(async()=>{if(running)await openCamera()});
 $('record').onclick=action(async()=>{
   if(recording){const v=await api('record_stop');recording=false;note('录像已保存：'+v.path);return}
@@ -443,17 +423,48 @@ $('nameStart').onclick=action(async()=>{
 $('recName').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('nameStart').click()};
 $('controls').onsubmit=action(()=>exposure({auto:false,values:{exposure_time_absolute:$('exposure_time_absolute').valueAsNumber,gain:$('gain').valueAsNumber}}));
 $('auto').onclick=action(()=>exposure({auto:true}));
-$('disable').onclick=action(async()=>{await api('disable_web');closed=true;blank();note('已取消自启，网页正在关闭')});
-$('again').onclick=action(async()=>{await api('recheck');checking=true});
+$('again').onclick=action(async()=>{
+  await api('recheck');checkReport={current:'rgb'};checking=true;renderCheck();buttons();
+});
+for(const b of document.querySelectorAll('.retest'))b.onclick=action(async()=>{
+  const step=b.dataset.test;
+  await api('recheck',{steps:[step]});checkReport={current:step};checking=true;renderCheck();buttons();
+});
+$('stopCheck').onclick=action(async()=>{
+  await api('check_stop');checking=false;renderCheck();buttons();
+});
+$('pass').onclick=action(async()=>{
+  await api('check_pass');wifiPending=true;renderCheck();buttons();
+});
+let checkReport={};
+function allPassed(){
+  return !!(checkReport.rgb&&checkReport.alarm&&checkReport.start===true&&checkReport.stop===true&&checkReport.camera);
+}
+function renderCheck(){
+  for(const row of document.querySelectorAll('.check')){
+    const step=row.dataset.step, v=checkReport[step];
+    row.classList.remove('active','pass','fail');
+    if(checking&&checkReport.current===step){row.classList.add('active');continue}
+    if(checkReport.failed===step){row.classList.add('fail');continue}
+    if(step==='start'||step==='stop'){
+      if(v===true)row.classList.add('pass');
+      else if(v===false)row.classList.add('fail');
+    }else if(step==='camera'){
+      if(v)row.classList.add('pass');
+      else if('camera' in checkReport&&checkReport.completed)row.classList.add('fail');
+    }else if(v)row.classList.add('pass');
+  }
+}
 function sync(s){
-  checking=s.checking;recording=s.recording;
+  checking=s.checking;recording=s.recording;passed=!!s.passed;
+  if(s.selfcheck)checkReport=s.selfcheck;
+  renderCheck();
   if(recording)$('timer').textContent=[Math.floor(s.elapsed/60),s.elapsed%60].map(v=>String(v).padStart(2,'0')).join(':');
   if(running&&!s.running){blank();note('预览已停止')}
   if(!$('home').hidden&&s.error)note(s.error);
   buttons();
 }
 async function poll(){
-  if(closed)return;
   if(!pending)try{
     const token=epoch,s=await api('camera/status');
     if(!pending&&token===epoch){
@@ -466,7 +477,7 @@ async function poll(){
   }catch(err){note('无法连接服务，请检查网络')}
   setTimeout(poll,1000);
 }
-buttons();applyView();
+buttons();applyView();renderCheck();
 if(location.pathname==='/camera')$('camcard').click();
 poll();
 </script>

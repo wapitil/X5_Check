@@ -1,0 +1,15 @@
+[Unit]
+Description=X5 开机检测热点与出厂 WiFi 验证
+After=local-fs.target NetworkManager.service
+Wants=NetworkManager.service
+Before=x5-check.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=__APP_DIR__
+ExecStart=/usr/bin/python3 -u __APP_DIR__/tools/boot.py
+TimeoutStartSec=90
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

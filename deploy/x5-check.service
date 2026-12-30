@@ -1,6 +1,7 @@
 [Unit]
 Description=X5 相机与网络调试
-After=x5-selfcheck.service NetworkManager.service
+After=x5-boot.service NetworkManager.service
+ConditionPathExists=!/var/lib/x5-check/passed-v2
 
 [Install]
 WantedBy=multi-user.target
