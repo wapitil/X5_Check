@@ -173,11 +173,22 @@
 <div class="topbar">
   <div class="topbar-in">
     <h1 class="brand">RDK X5 出厂检测及调试工具</h1>
-    <nav class="tabs" aria-label="页面"><button type="button" id="homeBtn" class="tab" hidden>返回首页</button></nav>
+    <nav class="tabs" aria-label="页面">
+      <button type="button" id="settingsBtn" class="tab">设置</button>
+      <button type="button" id="homeBtn" class="tab" hidden>返回首页</button>
+    </nav>
   </div>
 </div>
 <main>
 <output id="notice" role="status"></output>
+<dialog id="settingsDlg" class="dlg" aria-labelledby="settingsTitle">
+  <h3 id="settingsTitle">母卡维护</h3>
+  <p>保留热点和 WiFi。清除检测记录，下次开机进入 AP 模式。</p>
+  <div class="action-row">
+    <button type="button" id="settingsClose" autofocus>取消</button>
+    <button type="button" id="masterBtn" class="bad">一键制作母卡</button>
+  </div>
+</dialog>
 
 <section id="home">
   <button id="hwcard" class="home-btn">硬件检测</button>
@@ -293,6 +304,20 @@ async function api(key,data){
 }
 let switching=false;
 routes.switch_mode='network/mode';
+routes.master_prepare='master/prepare';
+$('settingsBtn').onclick=()=>$('settingsDlg').showModal();
+$('settingsClose').onclick=()=>$('settingsDlg').close();
+$('masterBtn').onclick=action(async()=>{
+  if(!confirm('确认清除出厂标记、待验证标记、检测报告和测试照并关机？此操作不可撤销，不会生成镜像文件。'))return;
+  $('settingsDlg').close();
+  try{await api('master_prepare',{confirm:'PREPARE_MASTER_AND_POWEROFF'})}
+  catch(err){
+    if(err instanceof TypeError)throw Error('连接已断开，操作结果未确认。请核实板子已关机再拔卡。');
+    throw err;
+  }
+  switching=true;
+  $('modeHint').textContent='初始化完成，等待板子完全关机后再拔卡';
+});
 function buttons(){
   const busy=pending||checking||switching||wifiPending, blocked=busy||recording, ready=!pending&&!recording&&!switching&&!wifiPending;
   $('switchMode').disabled=blocked||running||passed;
@@ -302,6 +327,8 @@ function buttons(){
   $('record').classList.toggle('on',recording);$('record').querySelector('span').textContent=recording?'停止录像':'录像';
   $('timer').hidden=!recording;$('open').textContent=running?'关闭预览':'开启预览';
   $('homeBtn').hidden=!$('home').hidden;
+  $('settingsBtn').hidden=$('home').hidden;
+  $('settingsBtn').disabled=$('masterBtn').disabled=blocked||running||passed;
   $('nameStart').disabled=blocked||!running;
   $('nameCancel').disabled=pending;
   $('again').disabled=!ready;

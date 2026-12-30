@@ -23,7 +23,7 @@ from tools.camera import (RawMjpegStream, apply_controls_subset, clamp_ctrl, ctr
                           mjpg_modes, pick_mode, read_ctrl, run_v4l2)
 from tools.progress import preferred_device, remember_camera_device
 from tools import network
-from tools.boot import mode_state, prepare
+from tools.boot import mode_state, prepare, prepare_master
 from tools.selfcheck import PASSED, PENDING
 from tools.selfcheck import STATE as CHECK_STATE
 from tools.selfcheck import BLUE, STEPS, run_round
@@ -123,6 +123,25 @@ def schedule_reboot():
     if not os.getenv('X5_NO_REBOOT'):
         closing = True
         threading.Timer(1.5, reboot).start()
+
+
+@app.post('/api/master/prepare')
+def master_prepare():
+    global closing
+    if request.get_json(silent=True) != {'confirm': 'PREPARE_MASTER_AND_POWEROFF'}:
+        return jsonify(error='请确认母卡初始化'), 400
+    with lock:
+        if busy() or stream is not None or PENDING.exists() or PASSED.exists():
+            return jsonify(error='请先停止检测、预览和录像，出厂验证期间不可操作'), 409
+        if os.getenv('X5_NO_REBOOT'):
+            return jsonify(error='当前禁止关机，未执行初始化'), 409
+        prepare_master()
+        try:
+            subprocess.run(['/usr/bin/systemctl', '--no-block', 'poweroff'], check=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return jsonify(error='已完成初始化，但关机请求失败，请手动关机'), 500
+        closing = True
+    return jsonify(ok=True)
 
 
 @app.post('/api/network/mode')

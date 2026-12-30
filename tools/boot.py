@@ -2,7 +2,10 @@
 """开机流程：未出厂时拉起检测热点；配网后验证客户 WiFi 并写入通过标记。"""
 from pathlib import Path
 import json
+import os
 import shutil
+import fcntl
+import subprocess
 import sys
 import time
 
@@ -63,6 +66,49 @@ def prepare(mode, install=False, verify=False):
         save(MODE, {'mode': mode, 'uuid': uuid})
 
 
+def prepare_master():
+    """调用方持有设备锁；仅重置检测记录，不重建网络连接。"""
+    STATE.mkdir(parents=True, exist_ok=True)
+    records = (STATE / 'result.json', STATE / 'test.jpg', PENDING, PASSED)
+    for path in records:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise RuntimeError(f'记录路径异常：{path.name}')
+    ap = network.ensure_ap(network.IFACE_DEFAULT)
+    ssid = network.read_conf().get('FACTORY_SSID') or 'WXKJ-5G'
+    wifi = network.saved_wifi('', ssid)
+    factory = network.profile('x5-factory')
+    if factory and network.nmcli('-g', '802-11-wireless.ssid', 'connection', 'show',
+                                 'uuid', factory) == (0, ssid):
+        wifi = factory
+    if not wifi:
+        raise RuntimeError('请先在系统中保存客户 WiFi，再制作母卡')
+    subprocess.run(['/usr/bin/systemctl', 'enable', 'NetworkManager.service', 'x5-check.service'],
+                   check=True, timeout=15)
+    network.change('modify', 'uuid', ap, 'connection.autoconnect', 'yes',
+                   'connection.autoconnect-priority', '999')
+    network.change('modify', 'uuid', wifi, 'connection.autoconnect', 'no')
+    save(MODE, {'mode': 'ap', 'uuid': wifi})
+    for path in records:
+        path.unlink(missing_ok=True)
+    fd = os.open(STATE, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def master_console():
+    if os.geteuid() or not sys.stdin.isatty():
+        raise SystemExit('需要本机管理员交互终端')
+    with open('/run/x5-check.lock', 'a') as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if input('清除出厂标记、待验证标记、检测报告、测试照并关机。输入 MASTER 确认：') != 'MASTER':
+            return 1
+        prepare_master()
+        subprocess.run(['/usr/bin/systemctl', '--no-block', 'poweroff'], check=True)
+    return 0
+
+
 def main():
     STATE.mkdir(parents=True, exist_ok=True)
     if PASSED.exists():
@@ -105,4 +151,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--master']:
+        sys.exit(master_console())
     sys.exit(main())
